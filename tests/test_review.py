@@ -8,7 +8,12 @@ import sys
 import tempfile
 import unittest
 
-from astichi_lean import compile_fragment as compile_piece, prelude, Unsupported
+from astichi_lean import (
+    compile_fragment as compile_piece,
+    prelude,
+    project,
+    Unsupported,
+)
 
 
 class ReviewTests(unittest.TestCase):
@@ -114,6 +119,41 @@ class ReviewTests(unittest.TestCase):
         renamed = compile_piece("astichi_import(f)\nreturn f([], key=lambda x:x.rank)")
         with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
             renamed.bind_identifier(f="x").definition()
+
+    def test_symbolic_shadowing(self):
+        for rows in ("[]", "[value]"):
+            piece = compile_piece(
+                f"astichi_import(x)\nreturn sorted({rows},key=lambda k__astichi_arg__:x.rank)"
+            )
+            for names in (
+                dict(x="renamed", k="renamed"),
+                dict(k="renamed", x="renamed"),
+            ):
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    piece.bind_identifier(**names).definition()
+            piece.bind_identifier(x="renamed", k="other").definition()
+
+    def test_projected_shadowing(self):
+        for param in ("renamed", "p__astichi_arg__"):
+            source = compile_piece(
+                f"astichi_import(x)\ndef fn({param}):\n if True: return x"
+            )
+            names = {} if param == "renamed" else {"p": "renamed"}
+            for branch in (False, True):
+
+                def select(piece):
+                    body = piece.root.body.statements[-1].body
+                    return project(piece, body.statements[0].yes if branch else body)
+
+                for result in (
+                    select(source).bind_identifier(x="renamed", **names),
+                    select(source.bind_identifier(x="renamed", **names)),
+                ):
+                    with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                        result.definition()
+                    with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                        project(result, result.root.body).definition()
+                select(source).bind_identifier(x="other", **names).definition()
 
     def test_sort_cannot_acquire_syntax_from_an_operand(self):
         for call, value in [

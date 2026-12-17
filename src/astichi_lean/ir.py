@@ -176,13 +176,18 @@ class Conditional(Node):
 @dataclass(frozen=True, slots=True)
 class Sorted(Node):
     rows: Node
-    attribute: str
+    attribute: str | Port
+
+
+@dataclass(frozen=True, slots=True)
+class OpaqueSort(Node):
+    call: Invoke
 
 
 @dataclass(frozen=True, slots=True)
 class NameCase(Node):
-    name: Node
-    spelling: str
+    name: str | Node
+    spelling: str | Node
     yes: Node
     no: Node
 
@@ -214,12 +219,13 @@ class Raise(Node):
 
 
 @dataclass(frozen=True, slots=True)
-class ScopeFacts:
+class ScopeFacts(Node):
     """Authored Python binders and source location, before assembly."""
 
-    names: tuple[str, ...]
+    names: tuple[str | Node, ...]
     line: int
     column: int
+    captures: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +272,7 @@ class Frame(Node):
     """A projection's enclosing statement shell, without executable code."""
 
     declarations: tuple[ImportName | ExportName, ...]
+    checks: tuple[ScopeFacts, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +283,7 @@ class Part(Node):
     order: int = 0
     via: str | None = None
     enclosing: tuple[Frame, ...] = ()
+    inherited: tuple[ScopeFacts, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

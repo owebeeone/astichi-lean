@@ -45,7 +45,7 @@ class LocalNames(ast.NodeVisitor):
 
 def scope_facts(node: ast.FunctionDef | ast.ClassDef | ast.Lambda) -> ir.ScopeFacts:
     """Record the source binding sites without deciding their visibility."""
-    from .lower import boundary
+    from .lower import boundary, identifier
 
     bound = LocalNames()
     if not isinstance(node, ast.ClassDef):
@@ -58,9 +58,19 @@ def scope_facts(node: ast.FunctionDef | ast.ClassDef | ast.Lambda) -> ir.ScopeFa
             ):
                 bound.names.add(entry[0])
     return ir.ScopeFacts(
-        tuple(sorted(bound.names)),
+        tuple(identifier(n) for n in sorted(bound.names)),
         getattr(node, "lineno", 1),
         getattr(node, "col_offset", 0) + 1,
+        (
+            tuple(
+                x
+                for line in node.body
+                if isinstance(line, ast.Nonlocal)
+                for x in line.names
+            )
+            if isinstance(node, ast.FunctionDef)
+            else ()
+        ),
     )
 
 
@@ -148,9 +158,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     if n.returns or n.type_comment:
         return lower.unknown(n, "function annotation")
     params = parameters(lower, n.args)
-    captures = tuple(
-        x for line in n.body if isinstance(line, ast.Nonlocal) for x in line.names
-    )
+    facts = scope_facts(n)
     if n.args.vararg:
         inner.vararg = n.args.vararg.arg
     body = inner.fragment(
@@ -159,7 +167,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     )
     if not isinstance(body, ir.Block):
         return lower.unknown(n, "expected a function block")
-    return ir.Function(name, params, body, captures, decorators, scope_facts(n))
+    return ir.Function(name, params, body, facts.captures, decorators, facts)
 
 
 def contribution(lower: Lower, n: ast.FunctionDef) -> ir.Node:

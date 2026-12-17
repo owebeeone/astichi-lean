@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from . import declarations, ir
-from .arguments import validate_keywords
+from .arguments import lane, validate_keywords
 from .tree import Address, descend, map_children, walk
 
 type Names = dict[str, ir.Node]
@@ -49,6 +49,15 @@ def view(node, *, scoped: bool):
     return map_children(node, lambda child: view(child, scoped=scoped))
 
 
+def when_equal(left, right, yes: ir.Node, no: ir.Node) -> ir.Node:
+    """Fold known comparisons. Open strings must be tested on application."""
+    if left == right:
+        return yes
+    if isinstance(left, str) and isinstance(right, str):
+        return no
+    return ir.NameCase(left, right, yes, no)
+
+
 def dispatch(
     node: ir.Node, issues: list[ir.Issue], origin: str, path: tuple[str, ...] = ()
 ) -> ir.Node:
@@ -63,14 +72,42 @@ def dispatch(
     if not isinstance(node, ir.Invoke):
         return node
     callee, args = unwrap(node.callee), node.arguments
-    if (
-        not isinstance(callee, ir.Local)
-        or len(args.positional) != 1
-        or len(args.keywords) != 1
-    ):
+    if not isinstance(callee, ir.Local):
         return node
-    kw = args.keywords[0]
-    if not isinstance(kw, ir.Keyword) or spelling(kw.name) != "key":
+    key = spelling(callee.name)
+    if isinstance(key, str) and key != "sorted":
+        return node
+
+    def unsupported(reason):
+        issue = ir.Issue(origin, node.line, node.column, reason, path)
+        if issue not in issues:
+            issues.append(issue)
+        return node
+
+    # Separate the authored key from residual positional and keyword
+    # lanes. Empty payloads disappear at application, including when
+    # plugging a precompiled argument list into the independent host.
+    fixed = [n for n in args.keywords if isinstance(n, ir.Keyword)]
+    if not fixed:
+        if not any(
+            isinstance(p, ir.Port)
+            and type(p.hole) in (ir.KeywordHole, ir.ArgumentsHole)
+            for p in (*args.positional, *args.keywords)
+        ):
+            return node
+        # An argument list supplies computations, never the syntax of a
+        # lambda. Fail closed for such a supplied sort key on both paths.
+        if key == "sorted" and any(
+            isinstance(n, ir.Keyword) and spelling(n.name) == "key"
+            for n in lane(args, keywords=True)
+        ):
+            return unsupported("opaque sort key, use the materialized tree")
+        return when_equal(key, "sorted", ir.OpaqueSort(node), node)
+    if len(fixed) != 1:
+        return node
+    kw = fixed[0]
+    label = spelling(kw.name)
+    if isinstance(label, str) and label != "key":
         return node
     fn = unwrap(kw.value)
     if not isinstance(fn, ir.Lambda) or len(fn.parameters.entries) != 1:
@@ -82,42 +119,40 @@ def dispatch(
         and param.kind == "positional"
         and param.default is None
         and isinstance(body, ir.Access)
-        and isinstance(body.key, ir.Literal)
-        and isinstance(body.key.value, str)
-        and isinstance(body.receiver, ir.Local)
-        and spelling(body.receiver.name) == spelling(param.name)
+        and isinstance(unwrap(body.receiver), ir.Local)
     ):
         return node
-    key = spelling(callee.name)
-    if isinstance(key, str) and key != "sorted":
+    receiver = spelling(unwrap(body.receiver).name)
+    binder = spelling(param.name)
+    if isinstance(receiver, str) and isinstance(binder, str) and receiver != binder:
         return node
-    # An Operand describes how to run its value and test. It does not
-    # communicate syntax to an independent caller. Never optimize across
-    # those seams. A name inside a Local is different: it is a String
-    # argument, so both the open and closed caller can inspect it.
+    attr = unwrap(body.key)
+    if isinstance(attr, ir.Literal) and isinstance(attr.value, str):
+        attribute = attr.value
+    elif isinstance(attr, ir.Port) and isinstance(attr.hole, ir.External):
+        attribute = attr
+    else:
+        return unsupported("keyed sort requires a text attribute")
     if any(
-        isinstance(site, ir.Part) for site in (node.callee, kw.name, kw.value, fn.body)
+        isinstance(site, ir.Part)
+        for site in (node.callee, kw.value, fn.body, body.receiver)
     ):
-        issue = ir.Issue(
-            origin,
-            node.line,
-            node.column,
-            "keyed sort crosses a syntax hole, use the materialized tree",
-            path,
+        return unsupported(
+            "keyed sort crosses a syntax hole, use the materialized tree"
         )
-        if issue not in issues:
-            issues.append(issue)
-        return node
-    (rows,) = args.positional
-    if isinstance(rows, ir.Spread) or (
-        isinstance(rows, ir.Port) and isinstance(rows.hole, ir.ArgumentsHole)
-    ):
-        rows = replace(args, keywords=())
-    builtin = ir.Sorted(rows, body.key.value)
-    if isinstance(key, str):
-        return builtin
-    # A still-open name is a parameter of the theorem. Keep both paths.
-    return ir.NameCase(key, "sorted", builtin, node)
+
+    extras = tuple(k for k in args.keywords if k is not kw)
+    rows = replace(args, keywords=extras)
+    if not extras and len(args.positional) == 1:
+        item = args.positional[0]
+        if not (
+            isinstance(item, ir.Spread)
+            or (isinstance(item, ir.Port) and isinstance(item.hole, ir.ArgumentsHole))
+        ):
+            rows = item
+    selected = when_equal(receiver, binder, ir.Sorted(rows, attribute), node)
+    selected = when_equal(label, "key", selected, node)
+    return when_equal(key, "sorted", selected, node)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +161,7 @@ class Site:
 
     parents: tuple[ir.Frame, ...] = ()
     here: Directives = ()
+    checks: tuple[ir.ScopeFacts, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,8 +208,8 @@ class _Scope:
 
     def enter(self, inline: bool) -> _Scope:
         parents = self.site.parents
-        if self.site.here or parents:
-            parents = (*parents, ir.Frame(self.site.here))
+        if self.site.here or self.site.checks or parents:
+            parents = (*parents, ir.Frame(self.site.here, self.site.checks))
         names = self.late if inline else {}
         return _Scope(
             self.visible,
@@ -252,7 +288,35 @@ class _Resolver:
             exports=frozenset(exports),
             ordinary=ordinary,
             late=late,
-            site=Site(scope.site.parents, scope.site.here + entries),
+            site=replace(scope.site, here=scope.site.here + entries),
+        )
+
+    def check(
+        self, scope: _Scope, facts: ir.ScopeFacts, origin: str, path: tuple[str, ...]
+    ) -> _Scope:
+        # A projection can be bound *after* selection. Preserve these
+        # constraints and replay them at the same shell, including binders
+        # whose identifiers are still ports.
+        names = {spelling(n) for n in facts.names}
+        if any(
+            d.shell
+            and (d.source in names or spelling(scope.visible[d.source]) in names)
+            for d in scope.site.here
+            if isinstance(d, ir.ImportName)
+        ):
+            self.issues.append(
+                ir.Issue(
+                    origin, facts.line, facts.column, "shadowed boundary name", path
+                )
+            )
+        if set(facts.captures).intersection(scope.ordinary):
+            self.issues.append(
+                ir.Issue(
+                    origin, facts.line, facts.column, "renamed nonlocal capture", path
+                )
+            )
+        return replace(
+            scope, site=replace(scope.site, checks=(*scope.site.checks, facts))
         )
 
     def visit(
@@ -277,12 +341,21 @@ class _Resolver:
                 scope = scope.enter(False)
                 frames.append(visit(frame, (*at, i)))
                 scope = self.declare(scope, frame.declarations, origin, path)
+                for facts in frame.checks:
+                    scope = self.check(scope, facts, origin, path)
             inline = not isinstance(node.body, (ir.Block, ir.Clause, ir.Parameters))
             scope = self.declare(
                 scope.enter(inline), directives(node.body), origin, path
             )
+            inherited = []
+            for index, facts in enumerate(node.inherited, len(frames) + 1):
+                inherited.append(visit(facts, (*at, index)))
+                scope = self.check(scope, facts, origin, path)
             return replace(
-                node, body=visit(node.body, (*at, 0)), enclosing=tuple(frames)
+                node,
+                body=visit(node.body, (*at, 0)),
+                enclosing=tuple(frames),
+                inherited=tuple(inherited),
             )
 
         if isinstance(node, (ir.Block, ir.Loop)):
@@ -301,25 +374,9 @@ class _Resolver:
             isinstance(node, (ir.Block, ir.Function, ir.Class, ir.Lambda))
             and node.scope
         ):
-            facts = node.scope
-            if any(
-                d.shell
-                and (
-                    d.source in facts.names
-                    or spelling(scope.visible[d.source]) in facts.names
-                )
-                for d in scope.site.here
-                if isinstance(d, ir.ImportName)
-            ):
-                self.issues.append(
-                    ir.Issue(
-                        origin, facts.line, facts.column, "shadowed boundary name", path
-                    )
-                )
-        if isinstance(node, ir.Function) and set(node.captures).intersection(
-            scope.ordinary
-        ):
-            self.issues.append(ir.Issue(origin, 1, 1, "renamed nonlocal capture", path))
+            # Parameters contributed by a separate part have their own
+            # boundary. Only this definition's binders shadow its imports.
+            scope = self.check(scope, node.scope, origin, path)
         if isinstance(node, (ir.Function, ir.Class)):
             # Signature, bases, decorators and body use one insertion site.
             scope = self.declare(scope, directives(node.body), origin, path)

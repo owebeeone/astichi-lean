@@ -178,7 +178,10 @@ parameter. Repeated uses of the same free name share one parameter across
 all nested parts. Parameters appear in first-use order alongside holes.
 If `openName` imports `x` and takes a block and `readName` returns that
 outer reference, use `openName m "other" (readName m "other")`. Independently
-supplied names must agree.
+supplied names must agree. Apply independent terms only to valid
+bindings. Check the same names with `bind_identifier` before relying on
+an application. A caller passing raw strings to Lean can otherwise bypass
+the assembly's checks for shadowing or duplicate parameters.
 
 An Astichi composable can already contain a marker such as
 `astichi_pass(x, bound=True)` after calling Astichi's
@@ -347,8 +350,13 @@ and unsupported operations have distinct outcomes.
   resolved spelling. A shadowed shell import in a lambda is unsupported.
   For a sort whose callee or key syntax is itself assembled from an
   expression hole, use the materialized tree. An independent operand
-  carries computations and cannot communicate that syntax to the caller. A rename to a different
-  callee uses ordinary lookup, lambda construction and call semantics.
+  carries computations and cannot communicate that syntax to the caller.
+  A rename to a different callee uses ordinary lookup, lambda construction
+  and call semantics. The declared keyword, lambda binder, receiver
+  and attribute can take symbolic names. An external attribute requires
+  a text value. The specialized key lambda must be present in the host.
+  Supplying it inside a combined or keyword payload is unsupported. Empty
+  payloads alongside an authored key are valid.
   A keyed sort with a call hole takes an argument
   contribution. The specialized model requires exactly one positional
   input and no extra keywords.

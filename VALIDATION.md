@@ -221,6 +221,15 @@ an explicit read plus one returns 23. An ordinary read plus one returns
 cover lambda shadowing and the limit of splicing whole operands into a
 specialized call.
 
+The [first remediation](dev-docs/AstichiLeanNamePhase-RemPlan-1.md)
+extends this to 456 examples. Independent, bound and materialized calls
+agree for symbolic receivers, keyword names, binder names and external
+attributes. Three empty argument shapes preserve sorting. A supplied
+opaque key produces an unsupported result on the open host and blocks
+static emission when supplied to a known sort. Projection and symbolic
+parameter collision controls run in both orders. The offline wheel
+passed 36 tests on each supported Python version.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model

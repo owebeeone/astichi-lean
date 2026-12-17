@@ -34,4 +34,6 @@ def project(
             if not isinstance(n, (ir.ImportName, ir.ExportName))
         )
         node = replace(node, statements=(*site.here, *body))
-    return Fragment(replace(fragment.root, body=node, enclosing=site.parents))
+    return Fragment(
+        replace(fragment.root, body=node, enclosing=site.parents, inherited=site.checks)
+    )

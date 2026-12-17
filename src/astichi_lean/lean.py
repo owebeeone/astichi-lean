@@ -168,6 +168,16 @@ def condition(test: ir.Node, yes: str, no: str) -> str:
     return f"(choose {predicate(test)} {yes} {no})"
 
 
+def sort_term(rows: ir.Node, key: str) -> str:
+    if isinstance(rows, ir.Arguments):
+        if any(isinstance(v, ir.Spread) for v in rows.positional):
+            parts = expanded(tuple(lane(rows, keywords=False)))
+            kw = argument_list(rows, keywords=True)
+            return f"(bindE {parts} (fun vs => sortArguments _m (Arguments.mk (vs.map pureE) {kw}) {key}))"
+        return f"(sortArguments _m {term(rows)} {key})"
+    return f"(sortedBy _m {term(rows)} {key})"
+
+
 def term(n: ir.Node) -> str:
     match n:
         case ir.Part(body=b):
@@ -272,19 +282,15 @@ def term(n: ir.Node) -> str:
         case ir.Keyword(k, v):
             return f"({name_term(k)}, {term(v)})"
         case ir.NameCase(key, spelling, yes, no):
-            return (
-                f"(if {term(key)} = {quote(spelling)} then {term(yes)} else {term(no)})"
-            )
-        case ir.Sorted(ir.Arguments() as args, key) if any(
-            isinstance(v, ir.Spread) for v in args.positional
-        ):
-            parts = expanded(tuple(lane(args, keywords=False)))
-            kw = argument_list(args, keywords=True)
-            return f"(bindE {parts} (fun vs => sortArguments _m (Arguments.mk (vs.map pureE) {kw}) {quote(key)}))"
-        case ir.Sorted(ir.Arguments() as args, key):
-            return f"(sortArguments _m {term(args)} {quote(key)})"
-        case ir.Sorted(x, key):
-            return f"(sortedBy _m {term(x)} {quote(key)})"
+            return f"(if {name_term(key)} = {name_term(spelling)} then {term(yes)} else {term(no)})"
+        case ir.OpaqueSort(call):
+            args = term(call.arguments)
+            return f'(if (({args} : Arguments S).keywords.any (fun p => p.1 == "key")) then unknown "opaque sort key" else {term(call)})'
+        case ir.Sorted(rows, ir.Port() as attribute):
+            value = sort_term(rows, "attr")
+            return f'(match {port_value(attribute)} with | .text attr => {value} | _ => unknown "sort attribute")'
+        case ir.Sorted(rows, key):
+            return sort_term(rows, quote(key))
         case ir.Items(xs):
             return f"(bindE (evalAll {items(xs)}) (fun vs => pureE (.items vs)))"
         case ir.Binary(op, a, b):
@@ -383,11 +389,11 @@ def definition(fragment: Fragment, name: str) -> str:
         ir.Clause: "Clause",
         ir.Parameters: "Parameters",
     }.get(type(fragment.root.body), "Expr" if fragment.expression else "Block")
-    # Even an unused import must be supplied when the fragment is closed.
+    # A selected intrinsic can erase the last use of a name in its key.
     declarations = "".join(
         f"let _ := {port_name(h)}\n  "
         for h in fragment.holes
-        if isinstance(h, ir.ImportedName)
+        if isinstance(h, ir.Identifier)
     )
     value = term(root)
     result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"

@@ -243,6 +243,7 @@ example {S : Type} (m : Machine S) (k : String) :
     check_projected_suppliers(astichi, root, host, defs, equations, equal)
     check_sorted(astichi, defs, equations, equal)
     check_signatures(astichi, root)
+    check_sort_bindings(astichi, defs, equations, equal)
 
 
 def check_wrappers(astichi, root, row, defs, equations, equal):
@@ -634,3 +635,97 @@ def check_signatures(astichi, root):
         duplicate(action)
     if not all(result.closed for result in orders(a, b, c, x="other")):
         raise AssertionError("distinct parameters must remain valid")
+
+
+def check_sort_bindings(astichi, defs, equations, equal):
+    """An independent host sees supplied names and argument lanes at application."""
+
+    def executable(host, child=None):
+        builder = astichi.build()
+        builder.add.Host(host)
+        if child is not None:
+            builder.add.Child(child)
+            builder.Host.a.add.Child()
+        return compile_piece(builder.build().to_executable_ast())
+
+    for label, spec, slot, values in (
+        ("receiver", "key=lambda v:astichi_pass(x).rank", "x", ("v", "other")),
+        ("keyword", "kw__astichi_arg__=lambda v:v.rank", "kw", ("key", "other")),
+        ("binder", "key=lambda k__astichi_arg__:k__astichi_arg__.rank", "k", ("v",)),
+        ("attribute", "key=lambda v:v.astichi_ref(external=k)", "k", ("rank", "other")),
+    ):
+        raw = astichi.compile(f"return sorted([], {spec})")
+        host = compile_piece(raw.tree)
+        defs.append(host.definition(label + "Input"))
+        for i, value in enumerate(values):
+            applied = f'{label}Input m "{value}"'
+
+            def bind(piece):
+                if label == "attribute":
+                    return piece.bind(**{slot: value})
+                return piece.bind_identifier(**{slot: value})
+
+            if label == "attribute":
+                applied = f'{label}Input m (.text "{value}")'
+            name = label + str(i)
+            defs.extend(
+                [
+                    bind(host).definition(name),
+                    executable(bind(raw)).definition(name + "Tree"),
+                ]
+            )
+            equal(applied, name + "Tree m")
+            equal(name + " m", name + "Tree m")
+            if i == 0:
+                equal(applied, "reverseSortTree m")
+            elif label != "attribute":
+                equations.append(
+                    f'example : ({name} basic (fun _ => none)).1 = .error (.unsupported "unbound sorted") := rfl'
+                )
+
+    empty = astichi.compile("astichi_funcargs()")
+    for label, slot, arg in (
+        ("emptyPos", "*", "[]"),
+        ("emptyKw", "**", "[]"),
+        ("emptyBoth", "", "(Arguments.mk [] [])"),
+    ):
+        root = astichi.compile(
+            f"astichi_import(f)\nreturn f([], {slot}astichi_hole(a), key=lambda v:v.rank)"
+            if slot != "**"
+            else "astichi_import(f)\nreturn f([],key=lambda v:v.rank,**astichi_hole(a))"
+        )
+        open_host = compile_piece(root.tree)
+        child = compile_piece(empty.tree)
+        defs.append(open_host.definition(label + "Host"))
+        defs.append(
+            executable(root.bind_identifier(f="sorted"), empty).definition(
+                label + "Tree"
+            )
+        )
+        equal(f'{label}Host m "sorted" {arg}', label + "Tree m")
+        for i, model in enumerate(
+            (
+                open_host.fill("a", child).bind_identifier(f="sorted"),
+                open_host.bind_identifier(f="sorted").fill("a", child),
+            )
+        ):
+            defs.append(model.definition(label + str(i)))
+            equal(label + str(i) + " m", label + "Tree m")
+
+    for label, slot in (("opaqueKw", "**"), ("opaqueBoth", "")):
+        host = compile_piece(f"return sorted([],{slot}astichi_hole(a))")
+        payload = compile_piece("astichi_funcargs(key=lambda v:v.rank)")
+        defs.extend(
+            [host.definition(label + "Host"), payload.definition(label + "Args")]
+        )
+        part = ".keywords" if slot else ""
+        equations.append(
+            f'example : ({label}Host basic ({label}Args basic){part} scopeEnv).1 = .error (.unsupported "opaque sort key") := rfl'
+        )
+        try:
+            host.fill("a", payload).definition()
+        except Unsupported as exc:
+            if "opaque sort key" not in str(exc):
+                raise
+        else:
+            raise AssertionError("accepted opaque sort specialization")
