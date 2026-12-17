@@ -199,7 +199,7 @@ def compile_fragment(
         raise TypeError(
             "expected Python source or a standard statement or expression tree"
         )
-    lower = Lower(origin)
+    lower = Lower.for_tree(origin, source)
     if function is not None:
         matches = (
             [

@@ -141,7 +141,7 @@ example : (privateTree basic scopeEnv).2 "{fresh}" = some (.int 5) := rfl
                 equal(ident + " m", label + "Tree m")
     equations.append("""
 example : (importWriteNamed0 basic scopeEnv).1 = .error (.returned (.int 2)) := rfl
-example : (importSeparateSelected1 basic scopeEnv).1 = .error (.returned (.int 11)) := rfl
+example : (importSeparateSelected1 basic scopeEnv).1 = .error (.returned (.int 5)) := rfl
 example : (importSeparateNamed0 basic scopeEnv).2 "renamed" = some (.int 5) := rfl
 example : (importLoopNamed1 basic scopeEnv).2 "z" = some (.int 5) := rfl
 example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) := rfl
@@ -257,7 +257,8 @@ example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) :=
         inline=True,
     )
     row = block + "\nreturn [astichi_hole(b) for renamed in [17]]"
-    collision("rowConflict", row, "renamed=5", [6], use + "+1", inline=True)
+    # The private write no longer captures the pass in the host row.
+    collision("rowConflict", row, "renamed=5", [18], use + "+1", inline=True)
     collision("rowControl", row, "other=5", [18], use + "+1", inline=True, valid=True)
     base = "class C(renamed): pass"
     returning = "renamed=5\nreturn " + use

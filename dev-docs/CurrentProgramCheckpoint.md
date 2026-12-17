@@ -2,6 +2,23 @@
 
 18 December 2026
 
+## Function binding review
+
+The [DRAFT and regression contract](AstichiLeanFunctionBindings.md)
+covers the Astichi snapshot producer, class and function corrections and
+the Astichi Lean consumer. Independent review pending on the paired commits.
+
+## Binding snapshot follow-up
+
+The user authorized a separate implementation after the review limit,
+including a correction to the Python stitcher for class imports. The two
+review cases now reject unsupported source-only wiring and have checked
+examples using actual binding decisions. See [validation](../VALIDATION.md#binding-snapshots).
+The prior review verdict below applies to the named revision. No new
+independent review is claimed.
+
+## Previous review
+
 **Status — NO-GO at `1f4d470090600a8f0994c037d600453d8be0cc4f`.**
 The two [original defects](NamePhaseReviewFindings.md) are closed.
 The review ended after the initial review and three corrections.

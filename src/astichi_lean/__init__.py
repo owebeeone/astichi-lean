@@ -1,5 +1,6 @@
 """Astichi Lean. Compile Python AST fragments and emit composable Lean 4 definitions."""
 
+from .bindings import Assembly, compile_bindings
 from .fragment import Fragment, compile_fragment
 from .ir import (
     ArgumentsHole,
@@ -20,6 +21,8 @@ from .lean import prelude
 from .projection import project
 
 __all__ = [
+    "Assembly",
+    "compile_bindings",
     "ArgumentsHole",
     "BlockHole",
     "ClauseHole",

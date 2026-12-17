@@ -1,13 +1,47 @@
+import ast
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from astichi_lean import compile_fragment, prelude
+from types import SimpleNamespace
+
+from astichi_lean import compile_bindings, compile_fragment, prelude
 
 
 @unittest.skipUnless(shutil.which("lean"), "Lean 4 required to check artifacts")
 class LeanTests(unittest.TestCase):
+    def test_snapshot_proof_rejects_wrong_open_application(self):
+        # This producer only supplies standard AST nodes and data records.
+        evidence = SimpleNamespace(
+            template=ast.parse("return x"),
+            tree=ast.parse("return public"),
+            decisions=(
+                SimpleNamespace(
+                    path=("body", 0, "value"), source_name="x", emitted_name="public"
+                ),
+            ),
+            statements=(SimpleNamespace(path=("body", 0), blocks=()),),
+        )
+        generated = compile_bindings(evidence).lean("lookup")
+        correct = 'lookupOpen m "public"'
+        self.assertIn(correct, generated)
+        for text, expected in (
+            (generated, True),
+            (generated.replace(correct, 'lookupOpen m "private"'), False),
+        ):
+            result = subprocess.run(
+                ["lean", "-DwarningAsError=true", "--stdin"],
+                input=text,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                result.returncode == 0, expected, result.stdout + result.stderr
+            )
+            if not expected:
+                self.assertIn("lookupOpen", result.stdout)
+
     def test_model(self):
         guarded = compile_fragment(
             "if not active:\n    raise error\nastichi_hole(body)"

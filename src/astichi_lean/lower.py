@@ -56,12 +56,35 @@ def transparent(n: ast.expr) -> bool:
 
 
 class Lower:
-    def __init__(self, origin: str):
+    def __init__(self, origin: str, class_inputs: dict[str, ast.Expr]):
         self.origin = origin
+        self.class_inputs = class_inputs
         self.vararg = None
 
-    @staticmethod
-    def local(name: str) -> str | ir.Node:
+    @classmethod
+    def for_tree(cls, origin: str, source: ast.AST) -> Lower:
+        # A class import may rename ordinary occurrences across the entire
+        # piece, even outside the selected function. The binding snapshot
+        # has the actual choices. Do not emit the original spelling here.
+        class_inputs = {
+            entry[0]: stmt
+            for node in ast.walk(source)
+            if isinstance(node, ast.ClassDef)
+            for stmt in node.body
+            if isinstance(stmt, ast.Expr)
+            and (entry := boundary(stmt.value, "astichi_import"))
+        }
+        return cls(origin, class_inputs)
+
+    def nested(self, name: str) -> Lower:
+        return type(self)(self.origin + "." + name, self.class_inputs)
+
+    def local(self, name: str) -> str | ir.Node:
+        if name in self.class_inputs:
+            return self.unknown(
+                self.class_inputs[name],
+                f"class import {name!r} requires a binding snapshot",
+            )
         return identifier(name)
 
     def fragment(
@@ -233,7 +256,7 @@ class Lower:
             ):
                 return ir.Format(self.expr(v), "" if c == -1 else chr(c))
             case ast.Lambda(args=args, body=b):
-                inner = Lower(self.origin + ".<lambda>")
+                inner = self.nested("<lambda>")
                 return ir.Lambda(
                     declarations.parameters(self, args),
                     inner.expr(b),

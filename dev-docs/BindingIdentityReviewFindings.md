@@ -1,5 +1,11 @@
 # Remaining binding identity errors
 
+Historical findings for the reviewed revision. The
+[snapshot follow-up](../VALIDATION.md#binding-snapshots) also identified a
+Python stitcher defect in the original class oracle. The explicit outer
+read must see 22. Reproducing the original mismatch requires the earlier
+client as well as the reviewed translator.
+
 **NO-GO at `1f4d470090600a8f0994c037d600453d8be0cc4f`.**
 The [Code](AstichiLeanBindingIdentity-ReviewCode-3.md) and
 [State](AstichiLeanBindingIdentity-ReviewState-3.md) reports agree that

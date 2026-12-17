@@ -49,11 +49,47 @@ that splitting a conditional into two tests preserves the example's behaviour.
 
 ## Astichi integration
 
-Pass the composable's public tree at the point where Astichi owns the
-bindings and insertion history. An external client can call
+For a complete composition, request a binding snapshot **before** calling
+`materialize()`. This requires an Astichi checkout with `binding_snapshot`.
+Astichi Lean consumes the records through a structural interface and
+has no runtime dependency on Astichi or YIDL.
+
+```python
+from pathlib import Path
+import astichi
+from astichi_lean import compile_bindings
+
+b = astichi.build()
+b.add.Host(astichi.compile("def fn():\n astichi_hole(a)\n return renamed"))
+wrapper = astichi.compile("class C:\n astichi_import(x)\n astichi_hole(b)")
+b.add.Wrapper(wrapper.bind_identifier(x="renamed"))
+b.add.Leaf(astichi.compile("astichi_import(x, outer_bind=True)\nz=x"))
+b.Host.a.add.Wrapper()
+b.Wrapper.b.add.Leaf()
+snapshot = b.build().binding_snapshot()
+plan = compile_bindings(snapshot, function="fn")
+Path("Bindings.lean").write_text(plan.lean("exampleFn"), encoding="utf-8")
+```
+
+Run `lean -DwarningAsError=true Bindings.lean`. This checks two equalities
+for any machine. Applying the open definitions with Astichi's names and
+block arguments must produce the bound model. That model must also equal
+a separate translation of the executable tree. Use `plan.definition(name)`
+when the prelude is already present. `plan.fragment` alone omits these checks.
+The [working example](examples/binding_snapshot.py) also checks values under
+a small class model.
+
+Each assembly has a `template` with open slots, `bindings` pairing identifier
+slots with decisions, ordered `children` pairing block slots with assemblies,
+a bound `fragment` and its `reference`. Slot names and occurrence numbers are
+local to a snapshot. Only surviving statement insertions are reopened.
+Expression, clause and signature insertions are already realized. A snapshot
+proves nothing about other assemblies or the correctness of Python itself.
+
+To model an open source fragment without a built client, use
 `compile_fragment(piece.tree, origin="setter", function=setter_name)`.
-The package has no YIDL-specific entry point. Generating a model never
-executes the Python source or imports the libraries mentioned in it.
+Generating a model never executes the Python source or imports the libraries
+mentioned in it.
 
 [The guard consumer](examples/guard.py) accepts two trees. It binds the
 transaction index and slot names, selects the default comparison or fills
@@ -130,10 +166,10 @@ Use `ast.parse(text, mode="eval")` to compile a standalone expression.
 Keep block and argument hole names unique. At module level a direct
 `astichi_import(x)` threads the same identifier through authored reads,
 writes and comprehension targets, including free uses in nested definitions.
-An import declared inside a function or class supplies inserted fragments
-while ordinary Python names authored there keep their spelling. Selecting
-a function body with `function=` retains this distinction. An import in
-the function also supplies holes in its signature. A class import supplies
+An import declared inside a function supplies inserted fragments and holes
+in its signature. Ordinary references to the imported identifier in its body
+follow the resolved name. When a private insertion competes for that name,
+use a binding snapshot so Lean receives the actual hygiene decisions. A class import supplies
 base and decorator holes as well as body holes. Imports propagate
 through intermediate insertions, including wrappers with no declarations. Argument payloads
 declare imports with `__astichi_ph_0__=astichi_import(x)`. The directive
@@ -161,10 +197,11 @@ source interface reports these conflicts as unsupported. An open import
 and an independently fixed name can become compatible after matching
 `.bind_identifier` calls.
 
-**Known binding limits.** An inserted class with a local import and a
-slice bound after projection can still admit incorrect models. See the
-[reproductions](dev-docs/BindingIdentityReviewFindings.md). Use the
-materialized executable tree for those cases.
+**Binding limits.** The source-only interface rejects the ambiguous class
+and late-bound slice from the [earlier review](dev-docs/BindingIdentityReviewFindings.md).
+Ordinary names affected by a class import also require binding evidence.
+Call `compile_bindings` on the whole assembly before selecting the slice.
+See the [parity checks and limits](VALIDATION.md#binding-snapshots).
 
 Inside a function, use an explicit `astichi_pass` to share a read across
 fragments, including a read of an injected parameter. Two ordinary reads

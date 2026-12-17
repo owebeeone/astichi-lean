@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 32 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 50 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -317,10 +317,81 @@ The expected group comes from the example. Changing the binding from one
 to zero causes the wrong-group witness to succeed when only zero is active.
 The example does not prove the upstream group assignment or real helper.
 
+## Binding snapshots
+
+The [earlier review](dev-docs/BindingIdentityReviewFindings.md) compared
+against the Python engine. On the class example that engine lost an explicit
+alias. The wrapper declared `astichi_import(x)` and bound `x` to `renamed`.
+An inserted reader requested `outer_bind=True`. Native read 22. Python
+kept the old declaration and emitted a read of a private unbound name.
+Using the resolved declaration directly gave 22 on both engines. The user
+authorized a Python stitcher correction for this case in addition to the
+snapshot interface and the Lean consumer. Native, YIDL and Lifecycle stayed
+read-only.
+
+The [live fixture](examples/binding_snapshot.py) now produces byte-identical
+Lean files from both engines on Python 3.12, 3.13, 3.14 and 3.15. Lean
+checked the module and Leanchecker replayed it. The 47 checks cover the
+following cases.
+
+| Input | Independent expectation |
+|---|---|
+| Inserted class with an imported read | The class sees 22. |
+| Inserted class with a write | The class stores 5 and the enclosing function returns 22. |
+| A class under `if False` | The host assignment remains visible and the function returns 5. |
+| Two sibling insertions, one with multiple statements | The parameter survives both insertions. Grouping successive statements preserves early exits. |
+| Function import with a competing private assignment | Both original and resolved reads see 22. The private local holds 5. |
+| Function import read only by a forwarded pass | The inserted read still sees 22. |
+| Explicitly shared write | Both forms of the return read 5. |
+| A slice excluding a read that affects renaming | The slice and the complete function both return 22. |
+
+To reproduce, install or expose both packages and build the native extension
+for the selected interpreter. Use a fresh output directory.
+
+```sh
+out=$(mktemp -d)
+for engine in python native; do
+  ASTICHI_LOWER_ENGINE=$engine python examples/binding_snapshot.py > "$out/$engine.lean" || exit 1
+  lean -DwarningAsError=true "$out/$engine.lean" || exit 1
+done
+cmp "$out/python.lean" "$out/native.lean"
+```
+
+Check that native loading is available before comparing engines. The
+Astichi regression tests exercise both binding the wrapper and binding its
+insertion edge. The full suite with a freshly built native extension passed
+2,699 tests, with 15 skips and one expected failure. The pre-existing local
+extension gave 16 failures with identical test IDs on the unchanged revision.
+
+The source-only tests refuse to guess a class binding and replay excluded
+occurrences after a late substitution. The snapshot consumer replays
+occurrence decisions into a copy of the template, checks the result against
+the executable tree and reopens surviving block insertions. It rejects
+missing, duplicate or stale name records and missing statement records.
+Replacing an emitted name in the open application alone breaks Lean's
+equality check. The combined Scope module has 610 examples. A separate
+negative run rejected all 62 deliberately incorrect equations.
+The full survey replayed six modules including Scope. The cycle module
+was byte-identical to the prior result. All 1,062 execution comparisons
+agreed and all 32 deliberate cycle faults still failed verification.
+
+Both sides of the equality use the same translator and Lean semantics.
+This tests assembly under the model. The small class machine discards the
+class namespace on exit and lets the body read the outer environment.
+It does not implement general Python class construction. The client still
+owns provenance, the correctness of the binding choices and correspondence
+to execution. Block ownership cannot be recovered after native assembler
+lowering. Fresh snapshots are needed for different compositions.
+
 ## Astichi integration findings
 
-These observations concern the reference checkout. No changes to that
-checkout are needed for the examples.
+The [function-local follow-up](dev-docs/AstichiLeanFunctionBindings.md)
+resolves the earlier discrepancy. A private assignment before an imported
+read could leave a native return with no bound name. Both engines now
+preserve the imported name on use. Source-only Lean also resolves ordinary
+function imports, including matching comprehension targets. The scope
+fixtures cover the consequences for local and projected rows and shared
+writes. Each of the four offline wheel installations passed all 50 tests.
 
 - **Documentation discrepancy.** The marker reference describes `_=`
   as a payload declaration carrier. The tested compiler rejects both

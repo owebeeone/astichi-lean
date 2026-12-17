@@ -3,6 +3,7 @@
 import ast
 
 from astichi_lean import compile_fragment as fragment, prelude
+from binding_snapshot import check_snapshots
 from identity import check_identity
 from resolution import check_resolution
 
@@ -381,8 +382,8 @@ example : (hostRowLate basic scopeEnv).1 =
     .error (.returned (.items [.items [.int 2],.items [.int 3]])) := rfl
 example : (nestedRowLate basic scopeEnv).1 =
     .error (.returned (.items [.items [.int 2,.int 2],.items [.int 3,.int 3]])) := rfl
-example : (localRowLate scopeMachine scopeEnv).2 "fn" = some (.items [.int 23,.int 23]) := rfl
-example : (projectRowLate basic scopeEnv).1 = .error (.returned (.items [.int 23,.int 23])) := rfl
+example : (localRowLate scopeMachine scopeEnv).2 "fn" = some (.items [.int 2,.int 3]) := rfl
+example : (projectRowLate basic scopeEnv).1 = .error (.returned (.items [.int 2,.int 3])) := rfl
 example : (rowNamePart basic "renamed" scopeEnv).1 =
     .error (.returned (.items [.int 45,.int 45])) := rfl
 example : (byKeyOutside scopeMachine scopeEnv).1 =
@@ -404,6 +405,7 @@ example : (byPositionOutside scopeMachine scopeEnv).1 =
     check_resolution(astichi, defs, equations)
 
     check_identity(astichi, defs, equations)
+    check_snapshots(astichi, defs, equations)
     return "\n\n".join([*defs, "open AstichiLean", *equations])
 
 

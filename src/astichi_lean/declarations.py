@@ -58,7 +58,7 @@ def project_body(lower: Lower, nodes: list[ast.stmt], fn: ast.FunctionDef) -> ir
     )
     if not isinstance(shell, ir.Block):
         return shell
-    inner = type(lower)(lower.origin + "." + fn.name)
+    inner = lower.nested(fn.name)
     if fn.args.vararg:
         inner.vararg = fn.args.vararg.arg
     body = inner.fragment(fn.body, local_scope=True)
@@ -110,7 +110,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     if n.type_params:
         return lower.unknown(n, "type parameters")
     decorators = tuple(map(lower.expr, n.decorator_list))
-    inner = type(lower)(lower.origin + "." + n.name)
+    inner = lower.nested(n.name)
     if isinstance(n, ast.ClassDef):
         if n.keywords:
             return lower.unknown(n, "class keywords")

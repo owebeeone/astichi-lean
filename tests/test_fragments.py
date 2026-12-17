@@ -1,16 +1,34 @@
 import ast
 import unittest
+from types import SimpleNamespace
 
 from astichi_lean import (
     BlockHole,
     ExpressionHole,
     External,
     Unsupported,
+    compile_bindings,
     compile_fragment,
 )
 
 
 class Composition(unittest.TestCase):
+    def test_snapshot_replay_cannot_mutate_shared_reference(self):
+        tree = ast.parse("return value")
+        snapshot = SimpleNamespace(
+            tree=tree,
+            template=tree,
+            decisions=(
+                SimpleNamespace(
+                    path=("body", 0, "value"), source_name="value", emitted_name="stale"
+                ),
+            ),
+            statements=(SimpleNamespace(path=("body", 0), blocks=()),),
+        )
+        with self.assertRaisesRegex(Unsupported, "stale binding"):
+            compile_bindings(snapshot)
+        self.assertEqual(ast.unparse(tree), "return value")
+
     def test_nested_order_and_original_tree(self):
         tree = ast.parse("astichi_hole(body)")
         base = compile_fragment(tree)

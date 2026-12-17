@@ -273,6 +273,10 @@ class _Scope:
                     # enclosing substitution can also rename inline children.
                     late[name] = _Choice(late.get(name, name), ir.ShellName(name))
                 ordinary[name] = late[name] if d.carrier else ref
+            elif not isinstance(d.name, ir.OuterName):
+                # Direct function imports rewrite the function's authored
+                # occurrences. An inherited outer_bind only supplies a name.
+                ordinary[name] = ref
         if issues is not None:
             for key in sorted(exports & seen):
                 issues.append(
@@ -320,7 +324,7 @@ class _Scope:
         if supplier and len(owner) > 1:
             for frame in reversed(self.site.parents):
                 if len(owner) == 1 or not any(
-                    isinstance(d, ir.ImportName) and d.source == key
+                    isinstance(d, ir.ImportName) and d.shell and d.source == key
                     for d in frame.declarations
                 ):
                     break
@@ -442,13 +446,12 @@ class _Resolver:
                 scope = scope.enter(False)
                 frames.append(visit(frame, (*at, i)))
                 scope = scope.declare(frame.declarations, self.issues, origin, path)
-                if frame.checks:
+                checks = frames[-1].checks
+                if checks:
                     # Defer collection until the selected body's environment
                     # exists. Conflict rules still belong to the outer frame.
-                    pending.append((len(scope.site.parents), scope, frame.checks))
-                    scope = replace(
-                        scope, site=replace(scope.site, checks=frame.checks)
-                    )
+                    pending.append((len(scope.site.parents), scope, checks))
+                    scope = replace(scope, site=replace(scope.site, checks=checks))
             scope = scope.child(node.body, self.issues, origin, path)
             if pending:
                 parents = list(scope.site.parents)
@@ -476,7 +479,8 @@ class _Resolver:
                 )
             inherited = []
             for index, facts in enumerate(node.inherited, len(frames) + 1):
-                inherited.append(visit(facts, (*at, index)))
+                facts = visit(facts, (*at, index))
+                inherited.append(facts)
                 scope = self.check(
                     scope, facts, origin, path, node.body if facts.scan else None
                 )

@@ -17,6 +17,78 @@ from astichi_lean import (
 
 
 class ReviewTests(unittest.TestCase):
+    def test_raw_class_import_cannot_guess_authored_references(self):
+        for use in (" z=x", " x=5", " pass\ny=x"):
+            raw = compile_piece("class C:\n astichi_import(x)\n" + use)
+            with self.assertRaisesRegex(Unsupported, "binding snapshot"):
+                raw.bind_identifier(x="renamed").definition()
+
+    def test_inserted_class_supply_does_not_forward_shell_ownership(self):
+        wrapper = "class C:\n astichi_import(x)\n astichi_hole(b)"
+        entry = compile_piece(
+            "def fn():\n astichi_hole(a)\n return renamed", function="fn"
+        )
+        for statement in ("z=x", "x=5"):
+            leaf = "astichi_import(x,outer_bind=True)\n" + statement
+            cls = compile_piece(wrapper)
+            bound = cls.bind_identifier(x="renamed")
+            partial = entry.fill("a", cls)
+            for case in (
+                entry.fill("a", bound.fill("b", leaf)),
+                entry.fill("a", bound).fill("b", leaf),
+                entry.fill("a", cls.fill("b", leaf).bind_identifier(x="renamed")),
+                entry.fill("a", cls.fill("b", leaf)).bind_identifier(x="renamed"),
+                partial.bind_identifier(x="renamed").fill("b", leaf),
+                partial.fill("b", leaf).bind_identifier(x="renamed"),
+            ):
+                body = case.root.body
+                inner = body.statements[0].inserted[0].body.statements[0].body
+                for piece in (
+                    case,
+                    project(case, inner),
+                    project(case, body, start=-1),
+                ):
+                    with self.assertRaisesRegex(Unsupported, "private binding"):
+                        piece.definition()
+            partial.fill("b", leaf).bind_identifier(x="other").definition()
+
+    def test_unreachable_class_still_affects_ownership(self):
+        host = compile_piece(
+            "def fn():\n astichi_hole(a)\n renamed=5\n return astichi_pass(k)",
+            function="fn",
+        ).bind_identifier(k="renamed")
+        part = host.fill(
+            "a", "if False:\n class C:\n  astichi_import(x)\n  astichi_hole(b)"
+        )
+        read = "astichi_import(x,outer_bind=True)\nz=x"
+        for piece in (
+            part.fill("b", read).bind_identifier(x="renamed"),
+            part.bind_identifier(x="renamed").fill("b", read),
+        ):
+            with self.assertRaisesRegex(Unsupported, "private binding"):
+                piece.definition()
+        part.fill("b", read).bind_identifier(x="other").definition()
+
+    def test_late_binding_rechecks_excluded_reads(self):
+        fn = compile_piece(
+            "def fn():\n astichi_import(x,outer_bind=True)\n astichi_hole(a)"
+            "\n renamed=5\n return astichi_pass(k)",
+            function="fn",
+        ).bind_identifier(k="renamed")
+        body = fn.fill("a", "if False: astichi_hole(b)").fill(
+            "b", "astichi_import(x,outer_bind=True)\nz=x"
+        )
+        outer = compile_piece("astichi_import(x)\nastichi_hole(f)")
+        tail = project(body, body.root.body, start=-2)
+        for part in (body, tail, project(tail, tail.root.body)):
+            for case in (
+                outer.bind_identifier(x="renamed").fill("f", part),
+                outer.fill("f", part).bind_identifier(x="renamed"),
+            ):
+                with self.assertRaisesRegex(Unsupported, "private binding"):
+                    case.definition()
+            outer.fill("f", part).bind_identifier(x="other").definition()
+
     def test_scalar_path(self):
         child = compile_piece(ast.parse("2/3", mode="eval"), origin="insert")
         result = compile_piece("return astichi_hole(body)").fill("body", child)
@@ -251,9 +323,14 @@ class ReviewTests(unittest.TestCase):
                     piece.definition()
                 with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
                     project(piece, piece.root.body.statements[0].body).definition()
-            host.fill("a", payload.replace("x", "renamed")).bind_identifier(
+            host.fill("a", payload.replace("x", "other")).bind_identifier(
                 x="renamed"
             ).definition()
+            if not signature:
+                with self.assertRaisesRegex(Unsupported, "private binding"):
+                    host.fill("a", "renamed=5").bind_identifier(
+                        x="renamed"
+                    ).definition()
         for param in ("x", "k__astichi_arg__"):
             src = f"def fn({param}):\n astichi_import(x)\n return x"
             names = {} if param == "x" else {"k": "x"}
