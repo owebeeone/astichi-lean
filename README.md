@@ -1,0 +1,231 @@
+# Astichi Lean
+
+Astichi Lean generates a Lean 4 model from a Python syntax tree. A block
+with an open hole becomes a function taking the missing computation as an
+argument. The same contract can therefore quantify over every continuation.
+
+The experimental package targets Python 3.12 and later. It uses only the
+standard library at runtime. The build uses Hatchling. Generation needs
+neither a Lean installation nor a client library. Checking the output
+requires Lean 4 with its standard library, tested with 4.37.0.
+
+## Try a guard
+
+Run from the repository root after installing the package or setting
+`PYTHONPATH=src`.
+
+```python
+import ast
+from pathlib import Path
+from astichi_lean import BlockHole, compile_fragment
+
+tree = ast.parse("""
+if not active:
+    raise error
+astichi_hole(body)
+""")
+guard = compile_fragment(tree, origin="guard")
+assert guard.holes == (BlockHole("body"),)
+complete = guard.fill("body", "return 7")
+assert complete.closed
+assert guard.holes == (BlockHole("body"),)
+
+Path("GuardModel.lean").write_text(
+    guard.lean("guarded") + complete.definition("edited") + "\n",
+    encoding="utf-8",
+)
+```
+
+Check the resulting file with `lean -DwarningAsError=true GuardModel.lean`.
+That checks the definitions. A behavioural claim also needs an independently
+specified theorem. [The test](tests/test_lean.py) proves that an inactive
+guard raises the designated error and preserves the input state for **any**
+continuation. It also proves that an active guard runs the continuation and
+that splitting a conditional into two tests preserves the example's behaviour.
+
+## Astichi integration
+
+Pass the composable's public tree at the point where Astichi owns the
+bindings and insertion history. An external client can call
+`compile_fragment(piece.tree, origin="setter", function=setter_name)`.
+The package has no YIDL-specific entry point. Generating a model never
+executes the Python source or imports the libraries mentioned in it.
+
+[The guard consumer](examples/guard.py) accepts two trees. It binds the
+transaction index and slot names, selects the default comparison or fills
+the comparison hole, and appends [a small helper model and
+theorems](examples/Guard.lean). Lean checks rejection for arbitrary values,
+pending slots and continuations. A positive example permits an active write.
+A deliberately wrong group allows an unauthorized pending edit.
+
+This demonstrates the API from the client side. Production Astichi and
+YIDL do not yet invoke the new package automatically.
+
+## Compose a factory call
+
+```python
+from astichi_lean import compile_fragment
+
+target = compile_fragment("result = compute(**astichi_hole(args))")
+argument = compile_fragment(
+    "astichi_funcargs(param__astichi_arg__="
+    "astichi_pass(provider__astichi_arg__, outer_bind=True))"
+)
+bound = argument.bind_identifier(param="size", provider="count")
+call = target.fill("args", bound)
+assert call.closed
+print(target.definition("openFactory"))
+print(bound.definition("sizeArgument"))
+print(call.definition("filledFactory"))
+```
+
+The assembled call represents `result = compute(size=count)`. The open
+factory takes a list of named computations. The contribution supplies that
+list via `(sizeArgument m).keywords`. Reading `count` happens when the call
+evaluates its arguments. An exception skips the remaining arguments and
+the invocation.
+
+| Call site | Lean parameter | Accepted contribution |
+|---|---|---|
+| `f(astichi_hole(args))` | `Arguments S` | Positional and named arguments. Named entries follow the call's explicit keywords. |
+| `f(*astichi_hole(xs))` | `List (Expr S)` | Positional arguments only |
+| `f(**astichi_hole(kw))` | `List (String × Expr S)` | Named arguments only |
+
+Use `astichi_funcargs()` for an explicit empty contribution. Call sites
+retain their authored order, and each site sorts contributions by `order`
+with insertion order breaking ties. The generator rejects duplicate known
+keywords, including collisions introduced by a later binding. A duplicate
+supplied directly to an open Lean call produces `Exit.unsupported`.
+
+The [Lifecycle example](examples/factory.py) builds the factory from two
+real composables, then independently asks Astichi for its executable AST.
+[Lean compares the models](examples/Factory.lean) and checks which provider
+reaches a test helper. The example also compares an imported transaction
+index against the one in a materialized dispatch branch.
+
+## API
+
+| Operation | Result |
+|---|---|
+| `compile_fragment(source, origin=..., function=...)` | Snapshot Python source or an AST module, statement, expression or expression tree. A named function projects its body only. Arguments and enclosing names are supplied by the caller. |
+| `fragment.root` | Immutable [operation tree](src/astichi_lean/ir.py) with no Lean dependency. |
+| `project(fragment, node, start=..., stop=...)` | Select an existing block or loop by identity. Optional statement bounds select a slice of a block. |
+| `fragment.holes` | Unresolved blocks, expressions, call arguments, sequence elements, parameters, clauses, externals, identifiers and imported names in traversal order. Repeated references to one external share one parameter. |
+| `fragment.arguments` | True for an argument contribution, which has Lean type `Arguments S`. |
+| `fragment.fill(name, child, order=0)` | Return a new fragment. Variadic contributions accumulate in order. An expression accepts one expression. Child holes remain open. |
+| `fragment.fallback(name)` | Select the authored default block. An explicit empty insertion replaces the default with a no-op. |
+| `fragment.bind(**values)` | Bind scalar externals to an integer, Boolean, string or `None`. |
+| `fragment.bind_identifier(**names)` | Supply Python identifiers for `name__astichi_arg__`, `astichi_import(name)` and value-form `astichi_pass(name)`. These become Lean strings. |
+| `fragment.issues`, `fragment.closed` | Inspect static limitations and check for unresolved holes or unsupported syntax. A closed fragment can still need a runtime helper contract. |
+| `fragment.structure()` | Inspectable JSON containing the syntax snapshot, insertions, bindings and unsupported nodes. This experimental representation is not a stable wire format. |
+| `fragment.definition(name)` | A Lean definition for a shared prelude. Unsupported syntax raises `Unsupported` with origin, location and insertion path. |
+| `prelude()`, `fragment.lean(name)` | Get the shared Lean semantics or a complete standalone file with one definition. Use fresh Lean identifiers for names. |
+
+String inputs are statement blocks except when filling an expression hole.
+Use `ast.parse(text, mode="eval")` to compile a standalone expression.
+Keep block and argument hole names unique. A direct `astichi_import(x)`
+threads the same identifier through reads and writes. An enclosing
+`astichi_export(x)` can supply that import. Use `outer_bind=True` for a
+same-name outer reference. Payload-local imports use
+`__astichi_ph_0__=astichi_import(x)` and contribute no runtime argument.
+When a binding lives outside the tree, pass it explicitly. Bind separate
+instances before insertion if they need different names. The client still
+owns hygienic renaming and any wiring across sibling scopes.
+
+Signature holes accept `def astichi_params(...): pass` fragments of type
+`Parameters S`. A conditional target accepts `def astichi_elif(): ...`
+contributions of type `Clause S`. Each clause receives the remaining chain
+as its continuation. A starred hole in a tuple or list receives a sequence
+of element expressions. The generator checks known parameter names and
+their order after each insertion and binding.
+
+## Check a recursive algorithm
+
+[The graph example](examples/graph/__init__.py) translates a complete
+operation and selects the visitor, driver and supporting statements from
+that same immutable tree with [`project`](src/astichi_lean/projection.py).
+The [Lean proof](examples/graph/Proof.lean) shows that the generated
+callback implements one step of depth-first search and that the generated
+driver agrees with the [reference graph traversal](examples/graph/Graph.lean).
+For a closed finite graph, success is equivalent to acyclicity. On success
+each vertex occurs once and every prerequisite occurs earlier.
+
+The Python package has no graph algorithm, domain names or dependency on
+its client. The example supplies [names](examples/graph-bindings.json),
+an abstract machine and a hand-authored mathematical argument. This
+argument uses the visitor's control structure and may need revision for
+a different algorithm. It starts with a resolved graph. The conversion
+of declarations into that graph remains a separate obligation.
+
+## Meaning and limits
+
+[The lowering pass](src/astichi_lean/lower.py) translates statements and
+expressions independently. [The emitter](src/astichi_lean/lean.py) composes
+them using [the Lean library](src/astichi_lean/Semantics.lean).
+An effect returns both an outcome and the state at that point. Only normal
+completion continues the surrounding sequence. Return, raise, loop control
+and unsupported operations have distinct outcomes.
+
+- Supported forms include scalar literals, local assignments, selected
+  arithmetic and comparisons, short-circuit Boolean expressions, conditions,
+  positional and named calls, attribute and indexed loads and stores,
+  and ordered blocks. A call with named arguments uses `Machine.invokeNamed`.
+  A call with no remaining keywords uses `Machine.invoke`.
+- Tuple construction, starred sequence elements, dictionary and set
+  literals, simple dictionary comprehensions, generator expressions,
+  slices, local deletion, formatted strings, flat loop unpacking and
+  `try/except BaseException` are represented. Only a raised exception
+  enters that handler. Return and unsupported effects propagate.
+- A declaration passes its evaluated defaults or bases, decorators,
+  explicit nonlocals and delayed body to the relevant operations.
+  `Machine.closure` and `Machine.buildClass` supply function and class
+  creation. Import resolution, generator iteration, context protocols,
+  formatting and collection operations can also require a client model.
+  Clients are responsible for lexical scope, recursion and object semantics.
+- The loop model covers finite list iteration, break, continue, loop else,
+  bounded while and single-generator list comprehensions. A while loop needs
+  an explicit iteration budget. Exhaustion produces an unsupported outcome.
+  Keyed sorts assume the standard sorting function, pure total integer keys
+  and finite input lists.
+- A `Machine S` supplies the state and operations for a given client. The
+  reference `basic` machine implements a limited scalar and list model.
+  Object identity, mutation through aliases, helper functions and method
+  dispatch require explicit interpretations. Missing operations propagate
+  `Exit.unsupported` rather than silently allowing an edit. An obligation
+  must require the intended result, including the correct exit kind.
+- Unsupported syntax retains its structure and blocks executable emission.
+  Typed exception filters, `finally`, arbitrary dynamic argument expansion,
+  annotation evaluation, asynchronous execution and payload-local exports
+  remain outside the subset. A function may forward its own variadic
+  positional parameter.
+- The proof applies to the model, subject to the client's assumptions.
+  AST extraction, lowering, correspondence to the final materialized
+  Python and helper contracts are trusted. No universal Python correctness
+  or automatic proof discovery is claimed.
+
+## Reproduce
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests -v
+uv build
+```
+
+The Lean tests skip when `lean` is absent. The optional [resource
+survey](examples/survey.py) also needs the sibling checkouts and a
+compatible YIDL development environment. It checks every definition and
+the guard, factory and graph proofs in a temporary directory. The command
+below adds independent replay and saves a standalone Lean file. Use
+`--exercise` only with a trusted fixture. That option executes the Python
+operation, compares results and runs identifier-renaming and fault checks.
+
+```sh
+mkdir -p dist
+PYTHONPATH=src:../astichi/src:../yidl/src ASTICHI_LOWER_ENGINE=python \
+  ../yidl/.venv/bin/python examples/survey.py \
+  ../yidl-lifecycle/src/yidl_lifecycle/yidl/lifecycle_base.yidl \
+  --replay --exercise --cycle-output dist/Cycle.lean
+lean -DwarningAsError=true dist/Cycle.lean
+```
+
+See [validation notes](VALIDATION.md) for coverage, the PastaLean comparison
+and the limits of those measurements.

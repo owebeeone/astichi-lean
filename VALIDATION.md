@@ -1,0 +1,165 @@
+# Evidence and limits of Astichi Lean
+
+## What ran
+
+The wheel installed offline without runtime dependencies in fresh Python
+3.12, 3.13, 3.14 and 3.15 environments. All 22 tests passed in each
+environment with Lean 4.37.0 available. The standard-library tests
+exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
+ordered argument insertion, identifier binding and nested imports. The
+package can emit the Lean modules without launching Lean.
+
+[The optional survey](examples/survey.py) read the actual Astichi trees in
+the compiled Lifecycle base concept. It checked the following snapshot.
+
+| Lean representation | Resources |
+|---|---:|
+| Whole block, including declarations | 84 |
+| Argument payload | 14 |
+| Parameter contribution | 5 |
+| Conditional clause | 18 |
+| Unsupported | 0 |
+| **Total** | **121** |
+
+Lean accepted one direct definition per resource. The previous survey
+admitted 104 resources and used function-body projections for 43 of them.
+The current survey has no projection fallback. It stops at any untranslatable
+resource. Leanchecker replayed the survey, guard, factory, graph and
+renamed graph modules. The count measures translation. Some definitions
+are open terms or require client implementations of machine operations.
+
+## Cycle checker
+
+[The graph proof](examples/graph/Proof.lean) uses the same lowering and
+emitter as the other resources. The client identifies names using
+[bindings](examples/graph-bindings.json). No earlier Python traversal
+translator participates. The proofs about paths and ordering in
+[Graph.lean](examples/graph/Graph.lean) reuse the mathematical argument
+from YIDL's traversal experiment. The new proof establishes that the
+generated visitor and root loop compute that reference traversal.
+
+1. The survey compares the Astichi tree with the generated YIDL operation
+   after its context initialization. It emits the complete operation and
+   selects the relevant subtrees from the very same IR.
+2. The input theorems check both keyed sorts. Setup checks initialization,
+   the nonlocal flag, parameters and installation of the visitor. The
+   first-report theorem checks that incrementing a clean counter causes
+   the skip-publication branch to execute.
+3. A client machine models sets, the active stack, reverse output order,
+   ordered adjacency and recursive calls. Membership reads use the
+   current frame. The callback runs with a decreasing recursion budget.
+   The proof establishes agreement at every depth and proves that one
+   more than the number of input vertices suffices on a closed graph.
+4. For any finite list of vertices whose edges stay in the list, acceptance
+   is equivalent to acyclicity. Rejection identifies a vertex on a cycle.
+   On success, output contains exactly the input vertices, once each, and
+   each provider occurs before every consumer that depends on it.
+5. Lean reports only standard axioms for these claims. The example also
+   passes when every mapped identifier is renamed and the same proof
+   is used with corresponding bindings.
+
+### Evidence against accidental success
+
+The optional client exercise ran the full Python operation with synthetic
+records and compared its result with the generated Lean traversal on all
+531 directed graphs of zero through three vertices, including self-loops.
+It used forward and reverse ordering for each graph. All 1,062 runs agreed
+on the exact order or first cycle witness.
+
+Thirteen isolated source mutations failed during the proof. They altered
+the two record sort keys, two membership guards, publication order,
+recursive argument, stack cleanup, cycle flag, finished-set update,
+initialization, root visit, diagnostic counter or publication gate.
+Each changed program still translated. A failed proof indicates a broken
+argument and does not itself establish a counterexample.
+
+### Proof boundary
+
+The graph proof assumes resolved dependencies and the neighbor order
+delivered by sorting. Parameter resolution, the correctness of the
+complete fact builder and end-to-end execution of generated classes
+remain unproved. The proof checks separate projections of one operation.
+Its handwritten argument depends on the visitor's control structure,
+including the two initial guards and single inner loop.
+
+The abstract machine stops at the first reported cycle. Diagnostic text,
+path rendering, external I/O, side effects during later unwinding and
+CPython recursion limits are outside the contract. Observation of the
+counter and its gate assumes a successful diagnostic write and shared
+storage. The Python-to-IR translation, binding map, machine interpretation
+and correspondence to Python remain trusted. The finite comparison is
+independent evidence for that boundary.
+
+## Composition checks
+
+The [factory fixture](examples/factory.py) takes
+`InitVarDefaultFactoryEvalNoInit` and `DefaultFactoryLocalArg` from
+Lifecycle. It passes the bodies and names to Astichi Lean and independently
+uses the Astichi builder to obtain an executable tree. The
+[theorems](examples/Factory.lean) establish three properties.
+
+- Applying the open factory to the contribution's named arguments agrees
+  with filling the hole, for any model machine.
+- The result equals the translation of Astichi's executable tree for this
+  assembly. The same comparison succeeds on the inserted
+  `RequiresValidationBranch` for transaction index one. The surrounding
+  dispatch chain is outside that theorem.
+- With a helper that returns its sole `size` argument, an arbitrary provider
+  value reaches the result slot. Binding the provider to a different
+  variable returns a different result for the supplied witness.
+
+As a negative control, changing just the `"count"` read in the generated
+`composedFactory` to `"different"` broke `plugging`, `materialized` and
+`usesProvider`. The independent obligation and the builder input stayed fixed.
+Both translation paths still use the same Python lowering and Lean semantics.
+
+The guard example checks a stronger and narrower property. It models
+the helper that requires an active transaction, then proves that the
+generated setter reaches that helper with the supplied group and preserves
+the pending value on rejection. It leaves the comparison body open.
+The expected group comes from the example. Changing the binding from one
+to zero causes the wrong-group witness to succeed when only zero is active.
+The example does not prove the upstream group assignment or real helper.
+
+## Astichi integration findings
+
+These observations concern the reference checkout. Neither blocks this
+package. Both have a working route using the existing API.
+
+- **Documentation discrepancy.** The marker reference describes `_=`
+  as a payload declaration carrier. The tested compiler rejects both
+  `astichi_funcargs(_=3)` and `astichi_funcargs(_=astichi_import(src))`.
+  Use `__astichi_ph_0__=astichi_import(src)` instead. The reference examples
+  should be aligned with the supported spelling.
+- **Tree visibility limit.** After `bind_identifier(src="other")` on
+  `astichi_funcargs(v=src, __astichi_ph_0__=astichi_import(src))`, the public
+  tree still mentions `src` while the assembled call emits `v=other`.
+  A consumer of that tree alone cannot infer the resolved name. Pass the
+  same binding to the model or inspect the materialized tree. A documented
+  way to retrieve pending identifier bindings alongside the tree would help.
+
+## PastaLean comparison
+
+Examined the [PastaLean source at the tested revision](https://github.com/siddhartha-gadgil/PastaLean/tree/cb7bae468344cf75178723e8fdf02c96ab4e3218).
+Its [package metadata](https://github.com/siddhartha-gadgil/PastaLean/blob/cb7bae468344cf75178723e8fdf02c96ab4e3218/pyproject.toml)
+requires Python 3.13 or later and declares two Python runtime dependencies.
+Neither its source nor its runtime was imported into this package.
+
+I compared PastaLean's Python front end with explicit function body
+projections in this package. Both produced representations of integer
+addition, a loop summing positive numbers, a countdown, a filtered list
+comprehension and a guard with an Astichi hole. PastaLean represented
+the last hole as a call with an argument. Here it is a parameter accepting
+an arbitrary block. Lean and Leanchecker accepted the five new definitions.
+This comparison did not run PastaLean's full Lean backend or establish
+equivalent behaviour. The samples do not demonstrate feature parity.
+
+## Further work
+
+A useful next benchmark is to change one implementation in several
+semantically equivalent ways while keeping its contract fixed. The guard
+refactoring test covers the first case. More demanding targets include
+the graph resolver, object and container aliasing, precise exception
+behaviour and the connection from generated declarations to live Python
+objects. Keep syntax coverage, executable interpretations, discharged
+obligations and correspondence to emitted Python as separate measures.
