@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .resolution import _Scope
 
 from . import ir
 from .tree import children
@@ -21,23 +25,17 @@ def directives(node: ir.Node) -> tuple[ir.ImportName | ir.ExportName, ...]:
 @dataclass(frozen=True, slots=True)
 class _Part:
     owner: tuple[str, ...]
-    imports: frozenset[str]
+    scope: _Scope
 
-    @classmethod
-    def at(cls, owner, body):
-        return cls(
-            owner,
-            frozenset(
-                d.source
-                for d in directives(body)
-                if isinstance(d, ir.ImportName) and d.shell
-            ),
-        )
+    def enter(self, key: str, body: ir.Node) -> _Part:
+        return _Part((*self.owner, key), self.scope.child(body))
 
     def occurrence(self, name: str | ir.Node, *, lexical: bool = True) -> ir.Binding:
-        # Only ordinary lexical occurrences can alias a shell import.
-        supplier = name if lexical and name in self.imports else None
-        return ir.Binding(self.owner, name, supplier)
+        # A late substitution can change the destination without changing
+        # the author. Only a declaration here links ownership to a supplier.
+        if lexical and isinstance(name, str):
+            return self.scope.binding(self.owner, name)
+        return ir.Binding(self.owner, name)
 
 
 def _explicit_read(name: str | ir.Node) -> bool:
@@ -52,7 +50,10 @@ def _explicit_read(name: str | ir.Node) -> bool:
 
 
 def with_body(
-    facts: ir.ScopeFacts, body: ir.Node, omit: frozenset[int] = frozenset()
+    facts: ir.ScopeFacts,
+    body: ir.Node,
+    scope: _Scope,
+    omit: frozenset[int] = frozenset(),
 ) -> ir.ScopeFacts:
     """Collect live occurrences. Excluded statements still constrain a slice."""
     reads = list(facts.reads)
@@ -67,8 +68,8 @@ def with_body(
         match node:
             case ir.Port(inserted=parts, fallback=default):
                 for index, child in enumerate(parts):
-                    owner = (*part.owner, f"{node.hole.name}[{index}]")
-                    collect(child.body, _Part.at(owner, child.body))
+                    key = f"{node.hole.name}[{index}]"
+                    collect(child.body, part.enter(key, child.body))
                 if not parts and default is not None:
                     collect(default, part)
                 return
@@ -76,7 +77,7 @@ def with_body(
                 # Sharing the caller's substitution map does not make two
                 # separately authored expressions the same lexical owner.
                 if node.via:
-                    part = _Part.at((*part.owner, node.via), child)
+                    part = part.enter(node.via, child)
                 collect(child, part)
                 return
             case ir.Class(name):
@@ -124,7 +125,7 @@ def with_body(
         for child in children(node):
             collect(child, part)
 
-    collect(body, _Part.at(facts.owner, body))
+    collect(body, _Part(facts.owner, scope))
     return replace(
         facts,
         reads=tuple(dict.fromkeys(reads)),
@@ -136,15 +137,16 @@ def with_body(
 
 @dataclass(frozen=True, slots=True)
 class Suite:
-    """Transient provenance for the innermost Python definition at a site."""
+    """Transient provenance for one enclosing definition at a site."""
 
     signature: ir.ScopeFacts
     body: ir.Node
     complete: ir.ScopeFacts
+    scope: _Scope
 
     def project(self, omit: frozenset[int], *, inserted: bool) -> ir.ScopeFacts:
         # Recompute only the selected operations when a projection is filled.
-        outer = with_body(self.signature, self.body, omit)
+        outer = with_body(self.signature, self.body, self.scope, omit)
         if inserted and not outer.owner:
             # A zero-length slice has no selected node to supply an owner.
             outer = replace(outer, owner=("<inserted>",))

@@ -256,3 +256,85 @@ example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) :=
     collision("lateBase", block + "\n" + base, returning, 22)
     collision("earlyBase", "if False:\n    " + base + "\n" + block, returning, 22)
     collision("classRead", block + "\nclass C:\n    a=renamed", returning, 22)
+
+    for value in (1, 5):
+        writer_src = (
+            f"astichi_import(x,outer_bind=True)\nx={value}\nreturn astichi_hole(b)"
+        )
+        collision(
+            f"forwardRow{value}",
+            block,
+            writer_src,
+            [value + 1],
+            f"[{use}+1 for x in [17]]",
+            inline=True,
+        )
+        if value == 5:
+            collision("forwardRead", block, writer_src, NameError, "x+1", inline=True)
+
+        # This supplier is bound inside the writer. There is no host import.
+        root = astichi.compile("def fn():\n    astichi_hole(a)")
+        writer = astichi.compile(f"astichi_import(y)\ny={value}\nastichi_hole(b)")
+        reader = astichi.compile("return renamed+1")
+        builder = astichi.build()
+        builder.add.Host(root)
+        builder.add.Writer(writer.bind_identifier(y="renamed"))
+        builder.add.Reader(reader)
+        builder.Host.a.add.Writer()
+        builder.Writer.b.add.Reader()
+        tree = builder.build().to_executable_ast()
+        label = f"writerBinding{value}"
+        actual = compile_fragment(tree, function="fn")
+        defs.append(actual.definition(label))
+        equations.append(
+            f"example : ({label} basic identityEnv).1 = .error (.returned (.int 23)) := rfl"
+        )
+        start = body(root)
+        step = compile_fragment(writer.tree)
+        read = compile_fragment(reader.tree)
+        for dest in ("renamed", "other"):
+            ready = step.bind_identifier(y=dest)
+            stage = start.fill("a", step)
+            for variant in (
+                start.fill("a", ready).fill("b", read),
+                start.fill("a", ready.fill("b", read)),
+                start.fill("a", step.fill("b", read)).bind_identifier(y=dest),
+                stage.bind_identifier(y=dest).fill("b", read),
+                stage.fill("b", read).bind_identifier(y=dest),
+            ):
+                inner = variant.root.body.statements[0].inserted[0].body
+                for part in (
+                    variant,
+                    project(variant, inner),
+                    project(variant, inner, start=-1),
+                ):
+                    if dest == "renamed":
+                        reject(part)
+                    else:
+                        part.definition()
+
+    root = astichi.compile(
+        "def fn():\n    astichi_import(x)\n    class C:\n        astichi_hole(a)\n    return C.z+renamed"
+    )
+    writer = astichi.compile("renamed=5\nz=" + use)
+    ast_body = build(root, writer).body[0].body[0].body
+    defs.append(
+        compile_fragment(ast.Module(body=ast_body, type_ignores=[])).definition(
+            "classProjected"
+        )
+    )
+    equations.append(
+        'example : (classProjected basic identityEnv).2 "z" = some (.int 22) := rfl'
+    )
+
+    def select(model):
+        return project(model, model.root.body.statements[1].body)
+
+    start = body(root)
+    for target in (start, select(start)):
+        for model in orders(target, compile_fragment(writer.tree)):
+            reject(model)
+            if target is start:
+                reject(select(model))
+        for model in orders(target, compile_fragment("other=5\nz=" + use)):
+            model.definition()

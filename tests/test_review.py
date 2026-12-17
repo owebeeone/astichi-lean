@@ -197,6 +197,16 @@ class ReviewTests(unittest.TestCase):
         passed = compile_piece("z=astichi_pass(x)").bind_identifier(x="renamed")
         root.fill("a", passed).definition()
 
+    def test_projected_child_tracks_own_supplier(self):
+        outer = compile_piece("def fn(): astichi_hole(a)", function="fn")
+        stage = outer.fill("a", "astichi_import(y)\ny=1\nastichi_hole(b)")
+        block = stage.root.body.statements[0].inserted[0].body
+        projected = project(stage, block, start=-1)
+        guarded = projected.fill("b", "return renamed+1")
+        guarded.bind_identifier(y="other").definition()
+        with self.assertRaisesRegex(Unsupported, "private binding"):
+            guarded.bind_identifier(y="renamed").definition()
+
     def test_excluded_statement_still_binds_function_local(self):
         source = "astichi_import(x)\ndef fn():\n astichi_hole(a)\n return x"
 

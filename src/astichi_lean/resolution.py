@@ -152,18 +152,19 @@ class Site:
     parents: tuple[ir.Frame, ...] = ()
     here: Directives = ()
     checks: tuple[ir.ScopeFacts, ...] = ()
-    suite: binders.Suite | None = None
+    suites: tuple[binders.Suite, ...] = ()
 
     def projection(self, selected: tuple[ir.Node, ...]) -> Site:
-        if self.suite is None:
+        if not self.suites:
             return self
         omit = frozenset(map(id, selected))
+        enclosing = {id(s.complete): s for s in self.suites}
 
         def keep(checks, inserted):
             return tuple(
                 (
-                    self.suite.project(omit, inserted=inserted)
-                    if f is self.suite.complete
+                    enclosing[id(f)].project(omit, inserted=inserted)
+                    if id(f) in enclosing
                     else f
                 )
                 for f in checks
@@ -218,19 +219,102 @@ class _Scope:
             return self.ordinary[key]
         return _Choice(key, ir.ShellName(key)) if self.ambient else key
 
-    def identity(self, use: ir.Binding) -> ir.Binding:
-        """Link each ordinary access to its own part, each alias to its supplier.
+    def declare(
+        self,
+        entries: Directives,
+        issues: list[ir.Issue] | None = None,
+        origin: str = "",
+        path: tuple[str, ...] = (),
+    ) -> _Scope:
+        if not entries:
+            return self
+        visible = self.visible.copy()
+        ordinary = self.ordinary.copy()
+        late = self.late.copy()
+        exports = set(self.exports)
+        seen = set()
+        for d in entries:
+            if isinstance(d, ir.ExportName):
+                exports.add(d.name)
+                continue
+            name = d.source
+            ref = (
+                ir.BoundName(d.name)
+                if isinstance(d.name, str)
+                else self.reference(d.name)
+            )
+            value = unwrap(ref)
+            reason = None
+            if name in seen:
+                reason = f"duplicate import {name}"
+            elif name in visible and unwrap(visible[name]) != value:
+                reason = f"conflicting nested bindings for {name!r}, use the materialized tree"
+            elif (
+                d.carrier
+                and isinstance(value, ir.BoundName)
+                and any(
+                    k != name and (k == value.name or unwrap(v) == value)
+                    for k, v in visible.items()
+                )
+            ):
+                reason = (
+                    f"ambiguous carrier binding for {name!r}, use the materialized tree"
+                )
+            if reason and issues is not None:
+                issues.append(ir.Issue(origin, d.line, d.column, reason, path))
+            seen.add(name)
+            visible[name] = ref
+            if d.shell:
+                forwarded = isinstance(ref, ir.OuterName) or ref is not d.name
+                if d.carrier or forwarded:
+                    late[name] = ref
+                if isinstance(ref, ir.Port):
+                    # A directly supplied block renames its own reads. An
+                    # enclosing substitution can also rename inline children.
+                    late[name] = _Choice(late.get(name, name), ir.ShellName(name))
+                ordinary[name] = late[name] if d.carrier else ref
+        if issues is not None:
+            for key in sorted(exports & seen):
+                issues.append(
+                    ir.Issue(origin, 1, 1, f"conflicting import and export {key}", path)
+                )
+        return replace(
+            self,
+            visible=visible,
+            exports=frozenset(exports),
+            ordinary=ordinary,
+            late=late,
+            site=replace(self.site, here=self.site.here + entries),
+        )
 
-        The declaration key remains distinct from its effective string. A
-        shell rename applies to an authored read in a nested definition,
-        while a local directive only supplies explicit references.
+    def child(
+        self,
+        body: ir.Node,
+        issues: list[ir.Issue] | None = None,
+        origin: str = "",
+        path: tuple[str, ...] = (),
+    ) -> _Scope:
+        """Enter an insertion with exactly the rules used by emission.
+
+        Collecting live accesses only needs the environment. The main
+        traversal reports diagnostics with the actual origin and path.
         """
-        supplier = use.supplier
-        if supplier is None and not use.owner and use.name in self.ordinary:
-            supplier = use.name
-        if supplier is not None:
-            return ir.Binding((), self.visible.get(supplier, use.name), supplier)
-        return use
+        inline = not isinstance(body, (ir.Block, ir.Clause, ir.Parameters))
+        child = self.enter(inline)
+        entries = binders.directives(body)
+        if not entries:
+            return child
+        return child.declare(entries, issues, origin, path)
+
+    def binding(self, owner: tuple[str, ...], key: str) -> ir.Binding:
+        target = self.lexical(key)
+        if isinstance(target, _Choice):
+            target = target.plain
+        supplier = any(
+            isinstance(d, ir.ImportName) and d.shell and d.source == key
+            for d in self.site.here
+        )
+        return ir.Binding(owner, target, key if supplier else None)
 
     def conflict(self, facts: ir.ScopeFacts) -> str | None:
         """Compare identities before testing for a shared storage key."""
@@ -242,9 +326,7 @@ class _Scope:
         signature = {standalone(n) for n in facts.names}
         parameters = signature | {standalone(n) for n in facts.parameters}
         own = signature | {standalone(w.name) for w in facts.writes if not w.owner}
-        writes = tuple(map(self.identity, facts.writes))
-        reads = tuple(map(self.identity, facts.reads))
-        private = [w for w in writes if w.owner]
+        private = [w for w in facts.writes if w.owner and w.supplier is None]
         inserted = parameters | {standalone(w.name) for w in private}
         for d in self.site.here:
             if not isinstance(d, ir.ImportName):
@@ -262,8 +344,9 @@ class _Scope:
         # and its host to share a slot, while still detecting an unrelated
         # third part using that spelling. Explicit passes bypass hygiene.
         owners = {}
-        for access in (*reads, *writes):
-            owners.setdefault(standalone(access.name), set()).add(access.owner)
+        for access in (*facts.reads, *facts.writes):
+            owner = () if access.supplier else access.owner
+            owners.setdefault(standalone(access.name), set()).add(owner)
         for parameter in parameters:
             owners.setdefault(parameter, set()).add(())
         for target, origins in owners.items():
@@ -283,7 +366,7 @@ class _Scope:
             ordinary=names,
             late=names,
             ambient=inline and self.ambient,
-            site=Site(parents, suite=self.site.suite),
+            site=Site(parents, suites=self.site.suites),
         )
 
 
@@ -293,69 +376,6 @@ class _Resolver:
         self.supplied: set[Address] = set()
         self.sites: dict[int, Site] = {}
 
-    def declare(
-        self, scope: _Scope, entries: Directives, origin: str, path: tuple[str, ...]
-    ) -> _Scope:
-        if not entries:
-            return scope
-        visible = scope.visible.copy()
-        ordinary = scope.ordinary.copy()
-        late = scope.late.copy()
-        exports = set(scope.exports)
-        seen = set()
-        for d in entries:
-            if isinstance(d, ir.ExportName):
-                exports.add(d.name)
-                continue
-            name = d.source
-            ref = (
-                ir.BoundName(d.name)
-                if isinstance(d.name, str)
-                else scope.reference(d.name)
-            )
-            value = unwrap(ref)
-            reason = None
-            if name in seen:
-                reason = f"duplicate import {name}"
-            elif name in visible and unwrap(visible[name]) != value:
-                reason = f"conflicting nested bindings for {name!r}, use the materialized tree"
-            elif (
-                d.carrier
-                and isinstance(value, ir.BoundName)
-                and any(
-                    k != name and (k == value.name or unwrap(v) == value)
-                    for k, v in visible.items()
-                )
-            ):
-                reason = (
-                    f"ambiguous carrier binding for {name!r}, use the materialized tree"
-                )
-            if reason:
-                self.issues.append(ir.Issue(origin, d.line, d.column, reason, path))
-            seen.add(name)
-            visible[name] = ref
-            if d.shell:
-                forwarded = isinstance(ref, ir.OuterName) or ref is not d.name
-                if d.carrier or forwarded:
-                    late[name] = ref
-                if isinstance(ref, ir.Port):
-                    # A directly supplied block renames its own reads. An
-                    # enclosing substitution can also rename inline children.
-                    late[name] = _Choice(late.get(name, name), ir.ShellName(name))
-                ordinary[name] = late[name] if d.carrier else ref
-        for key in sorted(exports & seen):
-            self.issues.append(
-                ir.Issue(origin, 1, 1, f"conflicting import and export {key}", path)
-            )
-        return replace(
-            scope,
-            visible=visible,
-            exports=frozenset(exports),
-            ordinary=ordinary,
-            late=late,
-            site=replace(scope.site, here=scope.site.here + entries),
-        )
-
     def check(
         self,
         scope: _Scope,
@@ -363,14 +383,16 @@ class _Resolver:
         origin: str,
         path: tuple[str, ...],
         body: ir.Node | None = None,
+        selected: _Scope | None = None,
     ) -> _Scope:
         # A projection can be bound *after* selection. Preserve these
         # constraints and replay them at the same shell, including binders
         # whose identifiers are still ports.
-        suite = scope.site.suite
+        suites = scope.site.suites
         if body is not None:
-            complete = binders.with_body(facts, body)
-            suite = binders.Suite(facts, body, complete)
+            selected = selected or scope
+            complete = binders.with_body(facts, body, selected)
+            suites = (*suites, binders.Suite(facts, body, complete, selected))
             facts = complete
 
         reason = scope.conflict(facts)
@@ -384,7 +406,7 @@ class _Resolver:
             )
         return replace(
             scope,
-            site=replace(scope.site, checks=(*scope.site.checks, facts), suite=suite),
+            site=replace(scope.site, checks=(*scope.site.checks, facts), suites=suites),
         )
 
     def visit(
@@ -405,18 +427,43 @@ class _Resolver:
             # A projection replays the same boundaries as its source. The body
             # is child zero and any inherited frames follow in structural order.
             frames = []
+            pending = []
             for i, frame in enumerate(node.enclosing, 1):
                 scope = scope.enter(False)
                 frames.append(visit(frame, (*at, i)))
-                scope = self.declare(scope, frame.declarations, origin, path)
-                for facts in frame.checks:
-                    scope = self.check(
-                        scope, facts, origin, path, node.body if facts.scan else None
+                scope = scope.declare(frame.declarations, self.issues, origin, path)
+                if frame.checks:
+                    # Defer collection until the selected body's environment
+                    # exists. Conflict rules still belong to the outer frame.
+                    pending.append((len(scope.site.parents), scope, frame.checks))
+                    scope = replace(
+                        scope, site=replace(scope.site, checks=frame.checks)
                     )
-            inline = not isinstance(node.body, (ir.Block, ir.Clause, ir.Parameters))
-            scope = self.declare(
-                scope.enter(inline), binders.directives(node.body), origin, path
-            )
+            scope = scope.child(node.body, self.issues, origin, path)
+            if pending:
+                parents = list(scope.site.parents)
+                suites = scope.site.suites
+                for index, enclosing, checks in pending:
+                    enclosing = replace(
+                        enclosing, site=replace(enclosing.site, suites=suites)
+                    )
+                    for facts in checks:
+                        enclosing = self.check(
+                            enclosing,
+                            facts,
+                            origin,
+                            path,
+                            node.body if facts.scan else None,
+                            scope,
+                        )
+                    parents[index] = replace(
+                        parents[index], checks=enclosing.site.checks
+                    )
+                    suites = enclosing.site.suites
+                scope = replace(
+                    scope,
+                    site=replace(scope.site, parents=tuple(parents), suites=suites),
+                )
             inherited = []
             for index, facts in enumerate(node.inherited, len(frames) + 1):
                 inherited.append(visit(facts, (*at, index)))
@@ -440,9 +487,15 @@ class _Resolver:
             if isinstance(node, ir.Port):
                 path = (*path, node.hole.name)
 
+        if isinstance(node, ir.Function):
+            # A nested function starts a new collision domain. A class
+            # still participates in the outer definition's hygiene.
+            scope = replace(scope, site=replace(scope.site, suites=()))
         if isinstance(node, (ir.Function, ir.Class)):
             # Include the definition's local imports in its binder check.
-            scope = self.declare(scope, binders.directives(node.body), origin, path)
+            scope = scope.declare(
+                binders.directives(node.body), self.issues, origin, path
+            )
         if (
             isinstance(node, (ir.Block, ir.Function, ir.Class, ir.Lambda))
             and node.scope

@@ -262,6 +262,14 @@ use explicit sharing and a noncompeting row respectively. Scope reaches
 535 examples, 41 incorrect equations fail separately and the offline
 wheel passes 43 tests on each supported version.
 
+[Binding remediation 2](dev-docs/AstichiLeanBindingIdentity-RemPlan-2.md)
+uses the same declaration and lexical lookup functions during collection
+and emission. A projected class body must still satisfy enclosing
+collision checks. The new fixtures check class storage, bindings supplied
+by a writer's own import and the effect of late substitution on inline
+expressions. All 541 Scope examples check. Lean rejects 47 deliberately
+wrong equations, and each installed wheel run passes 44 tests.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model
