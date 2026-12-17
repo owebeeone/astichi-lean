@@ -292,6 +292,8 @@ def term(n: ir.Node) -> str:
                     args.imports,
                 ),
             )
+            if isinstance(callee.name, str):
+                return term(call)
             builtin = ir.Sorted(rows, key, ir.Local("sorted"), variable)
             return f'(if {name_term(callee.name)} = "sorted" then {term(builtin)} else {term(call)})'
         case ir.Sorted(ir.Arguments() as args, key) if any(

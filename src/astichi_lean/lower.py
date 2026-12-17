@@ -60,14 +60,21 @@ class Lower:
         self.origin = origin
         self.vararg = None
         self.imports: dict[str, str | ir.Node] = {}
+        self.carrier = False
 
     def local(self, name: str) -> str | ir.Node:
+        # A carrier binds ordinary names at assembly time. Keep the raw
+        # spelling so that the read supplied via astichi_pass can differ.
+        if self.carrier:
+            return identifier(name)
         return self.imports.get(name, identifier(name))
 
     def fragment(
         self, nodes: list[ast.stmt], *, local_scope: bool = False, carrier: bool = False
     ) -> ir.Node:
         """An argument carrier is a fragment shape, never an executable call."""
+        if carrier:
+            self.carrier = True
         match nodes:
             case [
                 ast.Expr(value=ast.Call(func=ast.Name(id="astichi_funcargs")) as call)
@@ -375,6 +382,7 @@ class Lower:
         return self.unknown(n)
 
     def payload(self, call: ast.Call) -> ir.Node:
+        self.carrier = True
         # Directive keywords belong to the payload scope and must never
         # become arguments of the runtime call.
         for kw in call.keywords:
@@ -457,7 +465,7 @@ class Lower:
             ):
                 return ir.Access(self.expr(obj), ir.Port(ir.External(x)))
             case ast.Call(
-                func=ast.Name(id="sorted"),
+                func=ast.Name(id=callee_name),
                 args=[rows],
                 keywords=[
                     ast.keyword(
@@ -469,8 +477,8 @@ class Lower:
                     )
                 ],
             ):
-                if ast.unparse(args) == name:
-                    callee = ir.Local(self.local("sorted"))
+                if not callee_name.startswith("astichi_") and ast.unparse(args) == name:
+                    callee = ir.Local(self.local(callee_name))
                     key_variable = ir.Local(self.local(name))
                     if marker(rows, "astichi_hole") or isinstance(rows, ast.Starred):
                         source = self.arguments(

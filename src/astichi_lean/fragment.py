@@ -161,11 +161,11 @@ def inline_names(node: ir.Node, ambient: Rename | None = None) -> ir.Node:
 
         result = map_children(current, lambda child: visit(child, rename))
         if rename is not None:
-            if isinstance(result, (ir.Local, ir.Collect, ir.Parameter)) and isinstance(
-                result.name, str
-            ):
+            if isinstance(
+                result, (ir.Local, ir.Collect, ir.Parameter, ir.Loop, ir.Delete)
+            ) and isinstance(result.name, str):
                 return replace(result, name=rename(result.name))
-            if isinstance(result, ir.Comprehension):
+            if isinstance(result, (ir.Comprehension, ir.UnpackLoop)):
                 return replace(
                     result,
                     names=tuple(
@@ -279,7 +279,8 @@ class Fragment:
 
     def __post_init__(self) -> None:
         seen: dict[str, ir.Hole] = {}
-        for node, _ in walk(self.root):
+        # Renaming inline parameters can create collisions after a splice.
+        for node, _ in walk(inline_names(self.root)):
             if isinstance(node, ir.Arguments):
                 validate_keywords(node)
             if isinstance(node, ir.Sorted) and isinstance(node.rows, ir.Arguments):

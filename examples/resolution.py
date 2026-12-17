@@ -14,16 +14,23 @@ def materialize(astichi, root, middle, leaf=None):
     return compile_piece(builder.build().to_executable_ast())
 
 
-def orders(root, middle, leaf, **names):
+def order_actions(root, middle, leaf, **names):
     names = names or dict(x="renamed")
     early = root.bind_identifier(**names)
     partial = root.fill("a", middle)
     inner = middle.fill("b", leaf)
-    yield early.fill("a", middle).fill("b", leaf)
-    yield partial.bind_identifier(**names).fill("b", leaf)
-    yield early.fill("a", inner)
-    yield partial.fill("b", leaf).bind_identifier(**names)
-    yield root.fill("a", inner).bind_identifier(**names)
+    return (
+        lambda: early.fill("a", middle).fill("b", leaf),
+        lambda: partial.bind_identifier(**names).fill("b", leaf),
+        lambda: early.fill("a", inner),
+        lambda: partial.fill("b", leaf).bind_identifier(**names),
+        lambda: root.fill("a", inner).bind_identifier(**names),
+    )
+
+
+def orders(root, middle, leaf, **names):
+    for action in order_actions(root, middle, leaf, **names):
+        yield action()
 
 
 def check_resolution(astichi, defs, equations):
@@ -234,6 +241,7 @@ example {S : Type} (m : Machine S) (k : String) :
     check_wrappers(astichi, root, row, defs, equations, equal)
     check_carriers(astichi, row, defs, equations, equal)
     check_sorted(astichi, defs, equations, equal)
+    check_signatures(astichi, root)
 
 
 def check_wrappers(astichi, root, row, defs, equations, equal):
@@ -351,8 +359,14 @@ def check_carriers(astichi, row, defs, equations, equal):
         if label == "directClause":
             branch = compile_piece(tree.body[0].orelse[0])
             defs.append(branch.definition("clauseBranch"))
+            defs.append(
+                compile_piece(tree.body[0].orelse[0].body[0]).definition(
+                    "assignmentTree"
+                )
+            )
             check_projections(middle, b, child, stage, defs, equations, equal)
         check_overlap(astichi, target, source, row, label, defs, equations, equal)
+        check_authored(astichi, target, source, label, defs, equations, equal)
         for i, result in enumerate(carrier_orders(a, b, child, x="renamed")):
             name = f"{label}Order{i}"
             defs.append(result.definition(name))
@@ -364,6 +378,20 @@ example : (directClauseTree scopeMachine scopeEnv).2 "value" = some (.items [.in
 
 
 def check_projections(middle, clause, child, stage, defs, equations, equal):
+    closed = stage.bind_identifier(x="renamed")
+    branch = closed.root.body.branch
+    for name, piece in [
+        ("assignmentOnly", project(closed, branch.statements[-1].yes)),
+        ("branchSlice", project(closed, branch, start=1)),
+    ]:
+        defs.append(piece.definition(name))
+        equal(
+            name + " m",
+            "assignmentTree m" if name == "assignmentOnly" else "clauseBranch m",
+        )
+        equations.append(
+            f'example : ({name} basic scopeEnv).2 "value" = some (.items [.int 10]) := rfl'
+        )
     projected = project(clause, clause.root.body.branch)
     named = compile_piece(middle.tree, function="astichi_elif")
     after = project(stage, stage.root.body.branch)
@@ -431,47 +459,118 @@ def check_overlap(astichi, target, source, row, label, defs, equations, equal):
 
 
 def check_sorted(astichi, defs, equations, equal):
-    root = astichi.compile("astichi_import(sorted)\nastichi_hole(a)")
-    middle = astichi.compile("astichi_import(sorted)\nreturn astichi_hole(b)")
-    leaf = astichi.compile("sorted([], key=lambda v:v.rank)")
-    builder = astichi.build()
-    builder.add.Root(root.bind_identifier(sorted="renamed"))
-    builder.add.Middle(middle)
-    builder.add.Leaf(leaf)
-    builder.Root.a.add.Middle()
-    builder.Middle.b.add.Leaf()
-    actual = compile_piece(builder.build().to_executable_ast())
-    a, b = map(compile_piece, (root.tree, middle.tree))
-    child = compile_piece(leaf.tree.body[0].value)
-    defs.extend(
-        [
-            a.definition("sortRoot"),
-            b.definition("sortMiddle"),
-            child.definition("sortLeaf"),
-            b.fill("b", child).definition("sortStage"),
-            actual.definition("sortTree"),
-        ]
-    )
-    equations.append(
-        'def sortNames (n : String) := if n = "sorted" then "renamed" else n'
-    )
-    equal(
-        'sortMiddle m "renamed" (sortLeaf.inScope m sortNames)',
-        'sortStage.inScope m "renamed" sortNames',
-    )
-    equal(
-        'sortRoot m "renamed" (sortStage.inScope m "renamed" sortNames)', "sortTree m"
-    )
-    for i, assembled in enumerate(orders(a, b, child, sorted="renamed")):
-        name = f"sortOrder{i}"
-        defs.append(assembled.definition(name))
-        equal(name + " m", "sortTree m")
+    for label, source, destination in [
+        ("sort", "sorted", "renamed"),
+        ("reverseSort", "ordering", "sorted"),
+    ]:
+        marker = f"astichi_import({source})\n"
+        root = astichi.compile(marker + "astichi_hole(a)")
+        middle = astichi.compile(marker + "return astichi_hole(b)")
+        leaf = astichi.compile(f"{source}([], key=lambda v:v.rank)")
+        names = {source: destination}
+        builder = astichi.build()
+        builder.add.Root(root.bind_identifier(**names))
+        builder.add.Middle(middle)
+        builder.add.Leaf(leaf)
+        builder.Root.a.add.Middle()
+        builder.Middle.b.add.Leaf()
+        actual = compile_piece(builder.build().to_executable_ast())
+        a, b = map(compile_piece, (root.tree, middle.tree))
+        child = compile_piece(leaf.tree.body[0].value)
+        defs.extend(
+            [
+                a.definition(label + "Root"),
+                b.definition(label + "Middle"),
+                child.definition(label + "Leaf"),
+                b.fill("b", child).definition(label + "Stage"),
+                actual.definition(label + "Tree"),
+            ]
+        )
+        equations.append(
+            f'def {label}Names (n : String) := if n = "{source}" then "{destination}" else n'
+        )
+        staged = f'{label}Stage.inScope m "{destination}" {label}Names'
+        equal(
+            f'{label}Middle m "{destination}" ({label}Leaf.inScope m {label}Names)',
+            staged,
+        )
+        equal(f'{label}Root m "{destination}" ({staged})', label + "Tree m")
+        for i, assembled in enumerate(orders(a, b, child, **names)):
+            name = f"{label}Order{i}"
+            defs.append(assembled.definition(name))
+            equal(name + " m", label + "Tree m")
     equations.append("""
 def trackingSort : Machine Locals := { basic with
   readVar := fun key s => (.ok (.text key),fun k => if k = "seen" then some (.text key) else s k)
   closure := fun _ _ _ _ => pureE .nil
   invokeNamed := fun fn _ _ => pureE fn }
+example : (reverseSortOrder0 basic (fun _ => none)).1 = .error (.returned (.items [])) := by
+  change (reverseSortTree basic (fun _ => none)).1 = _
+  simp [reverseSortTree, sortedBy, bindE, pureE, evalAll, basic, stop]
+example : (reverseSortOrder4 trackingSort (fun _ => none)).2 "seen" = none := rfl
 example : (sortOrder0 basic (fun _ => none)).1 = .error (.unsupported "unbound renamed") := rfl
 example : (sortOrder4 trackingSort scopeEnv).1 = .error (.returned (.text "renamed")) := rfl
 example : (sortOrder4 trackingSort scopeEnv).2 "seen" = some (.text "renamed") := rfl
 """)
+
+
+def check_authored(astichi, target, source, label, defs, equations, equal):
+    host = astichi.compile("astichi_import(x)\n" + target)
+    leaf = astichi.compile("astichi_pass(y,outer_bind=True)+1")
+    child = compile_piece(leaf.tree.body[0].value)
+    payload = source.replace("import(x)", "import(y)")
+    kw = label == "directArgs"
+    for suffix, replacement in [
+        ("Row", "[astichi_hole(b) for y in [9]]"),
+        ("Read", "astichi_hole(b),w=y" if kw else "astichi_hole(b)+y"),
+    ]:
+        prefix = label + suffix
+        carrier = astichi.compile(payload.replace("astichi_hole(b)", replacement))
+        actual = materialize(astichi, host, carrier.bind_identifier(y="x"), leaf)
+        stage = compile_piece(carrier.tree).fill("b", child)
+        defs.extend(
+            [stage.definition(prefix + "Stage"), actual.definition(prefix + "Tree")]
+        )
+        arg = (
+            f'({prefix}Stage.inScope m "renamed" (fun n => if n = "y" then "x" else n))'
+        )
+        if kw:
+            arg += ".keywords"
+        equal(f'{label}OverlapHost m "renamed" ' + arg, prefix + "Tree m")
+    if kw:
+        equations.append("""
+def sumKeywords : Machine Locals := { scopeMachine with
+  invokeNamed := fun _ _ args => match args with
+    | [("v", .int v),("w", .int w)] => pureE (.int (v+w))
+    | _ => unknown "keyword pair" }
+example : (directArgsReadTree sumKeywords scopeEnv).1 = .error (.returned (.int 34)) := rfl
+example : (directArgsRowTree scopeMachine scopeEnv).1 = .error (.returned (.items [.int 23])) := rfl
+""")
+    else:
+        equations.append("""
+example : (directClauseReadTree basic scopeEnv).2 "value" = some (.int 34) := rfl
+example : (directClauseRowTree basic scopeEnv).2 "value" = some (.items [.int 23]) := rfl
+""")
+
+
+def check_signatures(astichi, root):
+    """A late rename can turn a valid lambda into an invalid one."""
+    middle = astichi.compile("astichi_import(x)\nreturn astichi_hole(b)")
+    a, b = map(compile_piece, (root.tree, middle.tree))
+    leaf = astichi.compile("lambda x,renamed:x")
+    c = compile_piece(leaf.tree.body[0].value)
+
+    def duplicate(action):
+        try:
+            action()
+        except ValueError as exc:
+            if "duplicate parameter" not in str(exc):
+                raise
+        else:
+            raise AssertionError("accepted duplicate lambda parameter")
+
+    duplicate(lambda: materialize(astichi, root, middle, leaf))
+    for action in order_actions(a, b, c):
+        duplicate(action)
+    if not all(result.closed for result in orders(a, b, c, x="other")):
+        raise AssertionError("distinct parameters must remain valid")

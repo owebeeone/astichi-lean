@@ -64,6 +64,7 @@ def child_scope(
         if bound.names.intersection(lower.imports):
             return None
         child.imports = lower.imports.copy()
+        child.carrier = lower.carrier
     return child
 
 

@@ -255,15 +255,16 @@ as an expression to an existing parameter follows expression rules.
 In contrast, Astichi applies argument and conditional clause imports
 to the assembled payload, including expressions inserted later. Bind
 those imports with their effective names even for direct application.
-Whole-branch projection retains the late import on a conditional clause.
-When slicing a block, keep any declarations needed by open holes in
-the selected slice.
+Projection retains the enclosing name declarations when selecting a
+whole conditional branch, an inner block or a slice. A slice still
+omits executable statements outside its selected range.
 
 An argument or clause import can give the row and the read different
 spellings. For example, a payload maps `y` to `x` and the parent maps
 `x` to `renamed`. The inserted row binds `x` but its explicit outer read
 uses `renamed`. For an independent payload with one import, use
 `payload.inScope m "renamed" (fun n => if n = "y" then "x" else n)`.
+The same map applies to ordinary names authored in the carrier itself.
 The final string alone cannot describe this chain. When a carrier
 binding overlaps another enclosing import's source or destination,
 the fragment reports an ambiguous binding. Compile the materialized
@@ -332,8 +333,9 @@ and unsupported operations have distinct outcomes.
 - The loop model covers finite list iteration, break, continue, loop else,
   bounded while and single-generator list comprehensions. A while loop needs
   an explicit iteration budget. Exhaustion produces an unsupported outcome.
-  Keyed calls resolving to `sorted` assume the standard sorting function,
-  pure total integer keys and finite input lists. A rename to a different
+  Keyed calls resolving to `sorted`, including calls renamed to that
+  spelling, assume the standard sorting function, pure total integer keys
+  and finite input lists. A rename to a different
   callee uses ordinary lookup, lambda construction and call semantics.
   A keyed sort with a call hole takes an argument
   contribution. The specialized model requires exactly one positional

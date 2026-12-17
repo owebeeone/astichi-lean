@@ -60,6 +60,9 @@ graph comparisons and fault controls as regression gates.
   emission from the filled IR. Existing calls without a late rename
   retain their argument lists. The [second remediation](AstichiLeanResolution-RemPlan-2.md)
   covers projected clauses, ambiguous carrier chains and keyed sorts.
+  The [last local correction](AstichiLeanResolution-RemPlan-3.md)
+  checks those same semantics on slices, authored carrier names and
+  reversed substitutions. Check parameter uniqueness after substitution.
 
 A matching application is a caller obligation when wiring terms in Lean.
 The experiment assumes client hygiene, explicit wiring between siblings

@@ -167,7 +167,7 @@ name is supplied first. The mixed middle and leaf return 45 with both
 a serialized `bound=True` marker and a leaf bound through Astichi's API.
 
 The [resolution checks](examples/resolution.py) extend the scope fixture
-from 168 to 342 Lean examples. They exercise all five binding and insertion
+from 168 to 363 Lean examples. They exercise all five binding and insertion
 orders for the exception alias, class bases, class decorators and the
 paired comprehension cases. For flat unpacking, both binding orders and
 the standalone bound loop agree with the materialized trees. Lean checks
@@ -200,6 +200,15 @@ emission in every order. The renamed sort checks an unbound read and
 a successful call whose machine records the lookup. Four further
 negative controls failed as intended, covering the projected branch,
 both overlapping carriers and the erased callee.
+
+The [last local correction](dev-docs/AstichiLeanResolution-RemPlan-3.md)
+adds projections of the inner assignment and the branch slice. Both store
+`[10]`. A row authored in the carrier gives `[23]`, and combining the
+explicit read and the authored read gives 34. Renaming a keyed call to
+`sorted` restores builtin behavior in all five orders. The reverse case
+still records the call. A duplicate lambda parameter introduced by
+substitution fails in every order. Seven more incorrect equations were
+rejected, bringing the total to 20 negative scope controls.
 
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
