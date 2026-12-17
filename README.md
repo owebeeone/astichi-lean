@@ -161,6 +161,16 @@ source interface reports these conflicts as unsupported. An open import
 and an independently fixed name can become compatible after matching
 `.bind_identifier` calls.
 
+Inside a function, an inserted `astichi_import(x, outer_bind=True)`
+followed by `x = 1` writes through the host's binding for `x`. An ordinary
+local assignment in another fragment has its own identity. If that
+private name collides with a host read, `.definition()` raises
+`Unsupported`. Use the executable tree or keep the assignment target
+open as `slot__astichi_arg__` and call `.bind_identifier(slot=fresh)`
+with the actual private name from Astichi. The [worked example](examples/identity.py)
+compares both binding orders and the independently emitted terms with
+the client's tree. Guessing the allocator's suffix can invalidate a proof.
+
 ### Plugging independently generated terms
 
 For an expression named `checkX`, the generator emits a value computation

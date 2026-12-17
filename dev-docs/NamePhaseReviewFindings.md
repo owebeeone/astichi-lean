@@ -6,6 +6,8 @@
 were fixed. Two further defects remain in function-local import handling.
 Both block acceptance. The review-loop limit has been reached.
 
+These findings describe the historical revision. See the [binding identity follow-up](AstichiLeanBindingIdentity.md) for the next gate.
+
 ## Impact and recommendation
 
 * **State P0-29, false composition.** A contributed write can capture the

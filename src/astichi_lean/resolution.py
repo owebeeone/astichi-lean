@@ -14,16 +14,6 @@ type Names = dict[str, ir.Node]
 type Directives = tuple[ir.ImportName | ir.ExportName, ...]
 
 
-def directives(node: ir.Node) -> Directives:
-    if isinstance(node, ir.Clause):
-        node = node.branch
-    if isinstance(node, ir.Block):
-        return tuple(
-            n for n in node.statements if isinstance(n, (ir.ImportName, ir.ExportName))
-        )
-    return node.imports if isinstance(node, ir.Arguments) else ()
-
-
 def unwrap(node):
     while isinstance(node, ir.Part):
         node = node.body
@@ -228,6 +218,61 @@ class _Scope:
             return self.ordinary[key]
         return _Choice(key, ir.ShellName(key)) if self.ambient else key
 
+    def identity(self, use: ir.Binding) -> ir.Binding:
+        """Link each ordinary access to its own part, each alias to its supplier.
+
+        The declaration key remains distinct from its effective string. A
+        shell rename applies to an authored read in a nested definition,
+        while a local directive only supplies explicit references.
+        """
+        supplier = use.supplier
+        if supplier is None and not use.owner and use.name in self.ordinary:
+            supplier = use.name
+        if supplier is not None:
+            return ir.Binding((), self.visible.get(supplier, use.name), supplier)
+        return use
+
+    def conflict(self, facts: ir.ScopeFacts) -> str | None:
+        """Compare identities before testing for a shared storage key."""
+
+        def standalone(name):
+            value = spelling(name)
+            return value.name if isinstance(value, ir.OuterName) else value
+
+        signature = {standalone(n) for n in facts.names}
+        parameters = signature | {standalone(n) for n in facts.parameters}
+        own = signature | {standalone(w.name) for w in facts.writes if not w.owner}
+        writes = tuple(map(self.identity, facts.writes))
+        reads = tuple(map(self.identity, facts.reads))
+        private = [w for w in writes if w.owner]
+        inserted = parameters | {standalone(w.name) for w in private}
+        for d in self.site.here:
+            if not isinstance(d, ir.ImportName):
+                continue
+            # Definition parameters and unlinked targets can shadow the host.
+            # An explicit import is a write through the supplier itself.
+            if d.shell:
+                target = standalone(self.visible[d.source])
+                if d.source in own or target in own or target in inserted:
+                    return "shadowed boundary name"
+            elif d.source in inserted:
+                return "shadowed boundary name"
+
+        # A host read and an ordinary write in an inserted block have
+        # distinct identities even if both spellings equal the destination
+        # of a local import. Explicit passes are not ordinary reads.
+        owners = {}
+        for access in (*reads, *writes):
+            if access.supplier is None:
+                owners.setdefault(standalone(access.name), set()).add(access.owner)
+        for parameter in parameters:
+            owners.setdefault(parameter, set()).add(())
+        for write in private:
+            target = standalone(write.name)
+            if len(owners[target]) > 1:
+                return f"private binding {target!r} collides with another scope, use the materialized tree"
+        return None
+
     def enter(self, inline: bool) -> _Scope:
         parents = self.site.parents
         if self.site.here or self.site.checks or parents:
@@ -330,29 +375,9 @@ class _Resolver:
             suite = binders.Suite(facts, body, complete)
             facts = complete
 
-        def standalone(name):
-            # A free outer name retains a Lean parameter. Its default
-            # spelling is still relevant for standalone collision checks.
-            value = spelling(name)
-            return value.name if isinstance(value, ir.OuterName) else value
-
-        names = {standalone(n) for n in facts.names}
-        inserted = {standalone(n) for n in facts.contributed}
-
-        def collision(d):
-            if d.shell:
-                target = standalone(scope.visible[d.source])
-                return d.source in names or target in names or target in inserted
-            # A local import supplies explicit reads but leaves ordinary
-            # reads in the function using the original spelling.
-            return d.source in inserted
-
-        if any(collision(d) for d in scope.site.here if isinstance(d, ir.ImportName)):
-            self.issues.append(
-                ir.Issue(
-                    origin, facts.line, facts.column, "shadowed boundary name", path
-                )
-            )
+        reason = scope.conflict(facts)
+        if reason:
+            self.issues.append(ir.Issue(origin, facts.line, facts.column, reason, path))
         if set(facts.captures).intersection(scope.ordinary):
             self.issues.append(
                 ir.Issue(
@@ -392,7 +417,7 @@ class _Resolver:
                     )
             inline = not isinstance(node.body, (ir.Block, ir.Clause, ir.Parameters))
             scope = self.declare(
-                scope.enter(inline), directives(node.body), origin, path
+                scope.enter(inline), binders.directives(node.body), origin, path
             )
             inherited = []
             for index, facts in enumerate(node.inherited, len(frames) + 1):
@@ -419,7 +444,7 @@ class _Resolver:
 
         if isinstance(node, (ir.Function, ir.Class)):
             # Include the definition's local imports in its binder check.
-            scope = self.declare(scope, directives(node.body), origin, path)
+            scope = self.declare(scope, binders.directives(node.body), origin, path)
         if (
             isinstance(node, (ir.Block, ir.Function, ir.Class, ir.Lambda))
             and node.scope
@@ -437,7 +462,7 @@ class _Resolver:
                     for part in slot.inserted
                     for p in declarations._entries(part.body)
                 )
-            facts = replace(facts, contributed=(*facts.names, *supplied))
+            facts = replace(facts, parameters=supplied)
             body = node if isinstance(node, ir.Block) else node.body
             scope = self.check(scope, facts, origin, path, body)
         if isinstance(node, (ir.Block, ir.Loop)):

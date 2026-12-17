@@ -219,6 +219,20 @@ class Raise(Node):
 
 
 @dataclass(frozen=True, slots=True)
+class Binding(Node):
+    """One lexical binding relative to the suite, before final spelling.
+
+    Owner paths distinguish insertions, including repeated copies of the
+    same fragment. A supplied occurrence follows the named boundary instead
+    of declaring a local in the writer's part.
+    """
+
+    owner: tuple[str, ...]
+    name: str | Node
+    supplier: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ScopeFacts(Node):
     """Authored Python binders and source location, before assembly."""
 
@@ -226,11 +240,13 @@ class ScopeFacts(Node):
     line: int
     column: int
     captures: tuple[str, ...] = ()
-    contributed: tuple[str | Node, ...] = ()
+    parameters: tuple[str | Node, ...] = ()
+    reads: tuple[Binding, ...] = ()
+    writes: tuple[Binding, ...] = ()
     # A projected suite can still receive new statements. Recheck those
     # in its owning definition, with that definition's import boundary.
     scan: bool = False
-    inserted: bool = False
+    owner: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

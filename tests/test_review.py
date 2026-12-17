@@ -149,6 +149,42 @@ class ReviewTests(unittest.TestCase):
                     select(result).definition()
             select(partial.bind_identifier(x="other")).definition()
 
+    def test_private_destination_capture(self):
+        source = "def fn():\n astichi_import(x)\n astichi_hole(a)\n return renamed"
+
+        def last(piece):
+            return project(piece, piece.root.body, start=-1)
+
+        outer = compile_piece(source, function="fn")
+        for writer in (
+            "renamed=5\nz=astichi_pass(x,outer_bind=True)",
+            "for renamed in [5]: z=renamed",
+            "if True: renamed=5",
+        ):
+            partial = outer.fill("a", writer)
+            for case in (
+                last(partial).bind_identifier(x="renamed"),
+                last(partial.bind_identifier(x="renamed")),
+                last(last(partial)).bind_identifier(x="renamed"),
+            ):
+                with self.assertRaisesRegex(Unsupported, "private binding"):
+                    case.definition()
+
+    def test_binding_identity_survives_nested_projection(self):
+        raw = "def fn():\n astichi_import(x)\n astichi_hole(a)\n return renamed"
+        top = compile_piece(raw, function="fn")
+        wrapper = "if True: astichi_hole(b)"
+        stage = top.fill("a", wrapper)
+        body = stage.root.body.statements[1].inserted[0].body.statements[0].yes
+        for part in (stage, project(stage, body)):
+            private = part.fill("b", "renamed=5\nz=renamed")
+            with self.assertRaisesRegex(Unsupported, "private binding"):
+                private.bind_identifier(x="renamed").definition()
+            for marker in ("x", "x,bound=True", "x,outer_bind=True"):
+                public = part.fill("b", f"astichi_import({marker})\nx=1")
+                public.bind_identifier(x="renamed").definition()
+            part.fill("b", "other=1\nz=other").bind_identifier(x="renamed").definition()
+
     def test_excluded_statement_still_binds_function_local(self):
         source = "astichi_import(x)\ndef fn():\n astichi_hole(a)\n return x"
 

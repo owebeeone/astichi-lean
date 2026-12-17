@@ -244,6 +244,13 @@ fragments under a distinct enclosing rename agree with the materialized
 tree in all five orders. This brings the fixture to 475 Lean examples
 and the offline suite to 40 tests per supported Python version.
 
+The [binding identity fixture](examples/identity.py) brings Scope to
+515 examples. It checks the private write against a real Astichi name,
+explicit writes through imports, separate reads of the original spelling,
+loop targets and both binding orders. The ambiguous raw composition and
+its projections must fail before Lean emission. The offline wheel suite
+now has 42 tests per supported Python version.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model
