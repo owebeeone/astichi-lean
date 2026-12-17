@@ -3,6 +3,7 @@
 import ast
 
 from astichi_lean import compile_fragment as fragment, prelude
+from resolution import check_resolution
 
 
 def scope_module():
@@ -399,6 +400,7 @@ example : (byPositionOutside scopeMachine scopeEnv).1 =
     )
 
     link_checks(astichi, defs, equations)
+    check_resolution(astichi, defs, equations)
     return "\n\n".join([*defs, "open AstichiLean", *equations])
 
 

@@ -1,4 +1,8 @@
-# Four unresolved composition findings
+# Four composition findings at the prior checkpoint
+
+This is a historical failure recipe for `df9e323`. Run the
+[resolution checks](../examples/resolution.py) through the scope fixture
+for the current expectations.
 
 The [Code](AstichiLeanNestedNames-ReviewCode-3.md) and
 [State](AstichiLeanNestedNames-ReviewState-3.md) reviews withheld acceptance

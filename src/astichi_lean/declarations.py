@@ -131,6 +131,11 @@ def parameters(
 
 
 def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
+    from .lower import identifier
+
+    # Definition names support explicit identifier slots. Unlike Name
+    # nodes they are strings and are untouched by shell import renames.
+    name = identifier(n.name)
     if n.type_params:
         return lower.unknown(n, "type parameters")
     decorators = tuple(map(lower.expr, n.decorator_list))
@@ -143,7 +148,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
         if n.keywords:
             return lower.unknown(n, "class keywords")
         return ir.Class(
-            lower.local(n.name),
+            name,
             tuple(map(lower.expr, n.bases)),
             inner.fragment(n.body, local_scope=True),
             decorators,
@@ -164,7 +169,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     )
     if not isinstance(body, ir.Block):
         return lower.unknown(n, "expected a function block")
-    return ir.Function(lower.local(n.name), params, body, captures, decorators)
+    return ir.Function(name, params, body, captures, decorators)
 
 
 def contribution(lower: Lower, n: ast.FunctionDef) -> ir.Node:

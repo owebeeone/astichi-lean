@@ -133,10 +133,18 @@ writes and comprehension targets, including free uses in nested definitions.
 An import declared inside a function or class supplies inserted fragments
 while ordinary Python names authored there keep their spelling. Selecting
 a function body with `function=` retains this distinction. An import in
-the function also supplies holes in its signature. Imports propagate
+the function also supplies holes in its signature. A class import supplies
+base and decorator holes as well as body holes. Imports propagate
 through intermediate insertions, including wrappers with no declarations. Argument payloads
 declare imports with `__astichi_ph_0__=astichi_import(x)`. The directive
 contributes no Python call argument.
+
+The distinction follows the Python AST. Each target in a flat unpacking
+loop is a name node, so an imported identifier can select its storage
+slot. The alias in `except BaseException as x` is a string. It stays
+`x`, including the deletion on exit, even when the read inside the
+handler becomes `renamed`. Class and function names also keep their
+spelling unless they have an explicit `__astichi_arg__` identifier slot.
 
 Use `outer_bind=True` for a same-name outer reference. An enclosing
 `astichi_export(x)` can supply a direct import. This closes the import hole
@@ -198,13 +206,52 @@ the row's local `x`. After filling this hole with a free outer read, pass
 
 If a module-level import renames a host row to `"renamed"`, supply
 `fun row => checkX.operand row "renamed"` to read that row. An inserted
-comprehension with its own target `x` keeps its separate key. Conversely,
+comprehension with its own target `x` keeps its separate key when the
+host was bound before insertion. Conversely,
 a function-local import can supply `"renamed"` to a child while the row
 itself remains `"x"`. A separate import in an argument payload remains
 visible through rows that bind other names.
 The same extra machine argument applies to call arguments and element
 lists used there. Identifier and external value parameters stay constant.
 See the [scope comparisons](examples/scope.py) for working applications.
+
+#### A rename applied after insertion
+
+Suppose a root imports `x` as `renamed`. Its middle block returns an
+expression supplied by a leaf. The leaf is
+`[astichi_pass(x,outer_bind=True)+1 for x in [9]]`. Both versions read
+`renamed`. Which value they read depends on the middle block.
+
+| Middle block | Effective expression | Result with renamed = 22 |
+|---|---|---|
+| `return astichi_hole(b)` | `[renamed+1 for x in [9]]` | `[23]` |
+| `astichi_import(x,outer_bind=True)` followed by the same return | `[renamed+1 for renamed in [9]]` | `[10]` |
+
+`fill` tracks the difference automatically. When applying independent
+Lean terms, the explicit read and the enclosing rename are separate
+inputs. Use the ordinary operand in the first case. In the second,
+apply the generated `inScope` companion with the enclosing rename.
+
+```lean
+def renameX (k n : String) := if n = "x" then k else n
+-- For a machine m and the effective spelling k
+-- transparentMiddle m (leaf.operand m k)
+-- importingMiddle m k (leaf.inScope m k (renameX k))
+```
+
+The last argument of `inScope` maps authored names to their effective
+spellings. It returns an operand for expressions, so use its `.value`
+for a value-only insertion. Argument and parameter payloads keep their
+usual result types. A block or clause with a plain open shell import
+also gets this companion. Use it on a prefilled intermediate when a
+parent supplies that import after insertion. A new statement block
+starts its own shell. Explicit outer reads can still cross that boundary.
+
+Earlier definitions lacked this distinction. Regenerate affected terms
+and use the matching map when wiring them by hand. Lean can check an
+equation about the wrong wiring if the caller supplies the wrong map.
+The [resolution fixture](examples/resolution.py) checks these applications
+against the names in the executable tree.
 
 Signature holes accept `def astichi_params(...): pass` fragments of type
 `Parameters S`. A conditional target accepts `def astichi_elif(): ...`

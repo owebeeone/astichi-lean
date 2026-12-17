@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from importlib.resources import files
 import re
 from . import ir
 from .arguments import lane
-from .fragment import Fragment, map_children, walk
+from .fragment import Fragment, declarations_of, inline_names, map_children, walk
 
 
 def prelude() -> str:
@@ -41,6 +42,13 @@ class RowPort(ir.Port):
     """Emitter-only marker for a computation abstracted over its row machine."""
 
     __slots__ = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ShellName(ir.Node):
+    """An authored name in an independently emitted inline contribution."""
+
+    name: str
 
 
 def port_value(port: ir.Port) -> str:
@@ -242,6 +250,8 @@ def term(n: ir.Node) -> str:
             return f"(pureE {literal(v)})"
         case ir.OuterName(k):
             return "_outer_" + k
+        case ShellName(k):
+            return f"(_names {quote(k)})"
         case ir.BoundName(k):
             return quote(k)
         case ir.ImportName() | ir.ExportName():
@@ -385,4 +395,24 @@ def definition(fragment: Fragment, name: str) -> str:
     result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"
     if fragment.expression:
         result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(root)}⟩"
+    shell = root.body.branch if isinstance(root.body, ir.Clause) else root.body
+    if (
+        fragment.expression
+        or isinstance(shell, (ir.Arguments, ir.Parameters))
+        or any(
+            isinstance(d, ir.ImportName) and d.shell and isinstance(d.name, ir.Port)
+            for d in declarations_of(shell)
+        )
+    ):
+        # An independently emitted inline fragment has no enclosing shell yet.
+        # Abstract exactly the same name sites that fill() will instantiate.
+        scoped_root = inline_names(root, ShellName)
+        scoped_value = term(scoped_root)
+        if fragment.expression:
+            scoped_value = f"⟨{scoped_value}, {predicate(scoped_root)}⟩"
+            ty = "Operand"
+        result += (
+            f"\n\nopen AstichiLean in\ndef {name}.inScope {{S : Type}} {sig} "
+            f"(_names : String → String) : {ty} S :=\n  {declarations}{scoped_value}"
+        )
     return result

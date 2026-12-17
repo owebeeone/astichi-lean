@@ -59,8 +59,9 @@ def scope_issues(
             path = (*path, node.via)
     elif isinstance(node, ir.Port):
         path = (*path, node.hole.name)
-    elif isinstance(node, (ir.Block, ir.Arguments)):
-        entries = node.statements if isinstance(node, ir.Block) else node.imports
+    elif isinstance(node, (ir.Block, ir.Arguments, ir.Function, ir.Class)):
+        site = node.body if isinstance(node, (ir.Function, ir.Class)) else node
+        entries = declarations_of(site)
         for entry in entries:
             if not isinstance(entry, ir.ImportName):
                 continue
@@ -83,16 +84,18 @@ def scope_issues(
         yield from scope_issues(child, bindings, origin, path)
 
 
+def declarations_of(owner: ir.Node | None) -> tuple[ir.Node, ...]:
+    if isinstance(owner, ir.Block):
+        return owner.statements
+    if isinstance(owner, ir.Arguments):
+        return owner.imports
+    return ()
+
+
 def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
     """Imports propagate through transparent parts. Exports are direct only."""
-    if isinstance(owner, ir.Block):
-        declarations = owner.statements
-    elif isinstance(owner, ir.Arguments):
-        declarations = owner.imports
-    else:
-        return {}
     supplies = {}
-    for declaration in declarations:
+    for declaration in declarations_of(owner):
         if isinstance(declaration, ir.ImportName):
             ref = declaration.name
             supplies[declaration.source] = (
@@ -100,6 +103,61 @@ def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
             )
 
     return supplies
+
+
+type Rename = Callable[[str], str | ir.Node]
+
+
+def inline_names(node: ir.Node, ambient: Rename | None = None) -> ir.Node:
+    """Apply late shell renames to inline syntax, including row binders.
+
+    A statement contribution starts a fresh shell. Expression, argument and
+    parameter insertions become part of their containing shell. Only ordinary
+    Name and arg spellings can change here. Explicit references already carry
+    their own binding and must never be substituted twice.
+    """
+
+    def visit(current: ir.Node, rename: Rename | None) -> ir.Node:
+        if isinstance(current, ir.Part):
+            body = current.body
+            if isinstance(body, ir.Clause):
+                body = body.branch
+            if isinstance(body, ir.Block):
+                rename = None
+            names = {}
+            for d in declarations_of(body):
+                if not isinstance(d, ir.ImportName) or not d.shell:
+                    continue
+                if d.forwarded or isinstance(d.name, ir.OuterName):
+                    names[d.source] = d.name
+                elif current is node and ambient and isinstance(d.name, ir.Port):
+                    names[d.source] = ambient(d.source)
+            if names:
+                inherited = rename
+
+                def lookup(key: str) -> str | ir.Node:
+                    if key in names:
+                        return names[key]
+                    return inherited(key) if inherited else key
+
+                rename = lookup
+
+        result = map_children(current, lambda child: visit(child, rename))
+        if rename is not None:
+            if isinstance(result, (ir.Local, ir.Collect, ir.Parameter)) and isinstance(
+                result.name, str
+            ):
+                return replace(result, name=rename(result.name))
+            if isinstance(result, ir.Comprehension):
+                return replace(
+                    result,
+                    names=tuple(
+                        rename(n) if isinstance(n, str) else n for n in result.names
+                    ),
+                )
+        return result
+
+    return visit(node, ambient)
 
 
 def in_scope(
@@ -119,6 +177,14 @@ def in_scope(
         if isinstance(node, ir.Part):
             # A nested insertion has its own boundary.
             return node
+        if isinstance(node, ir.ImportName):
+            # Preserve the distinction between a supplier already bound on
+            # this host and a rename applied after its expressions were filled.
+            forwarded = node.forwarded or (
+                node.source in visible
+                and isinstance(node.name, (ir.Port, ir.OuterName))
+            )
+            return replace(map_children(node, link), forwarded=forwarded)
         if isinstance(node, ir.OuterName):
             return visible.get(node.name, node)
         if isinstance(node, ir.Port) and isinstance(node.hole, ir.ImportedName):
@@ -141,8 +207,8 @@ def in_scope(
 
 def enclosing_scope(owner: ir.Node | None, node: ir.Node) -> ir.Node | None:
     """Use the same declaration site when filling and revisiting a filled part."""
-    if isinstance(node, ir.Function):
-        # Signature holes and body holes share the declaration's suppliers.
+    if isinstance(node, (ir.Function, ir.Class)):
+        # Headers and bodies share the declaration's suppliers.
         node = node.body
     if (
         not isinstance(node, ir.Block)
@@ -244,7 +310,7 @@ class Fragment:
         root = transform(self.root, name, part)
         if not isinstance(root, ir.Part):
             raise TypeError("invalid root")
-        return Fragment(root, self.expression)
+        return Fragment(inline_names(root), self.expression)
 
     def fill(self, name: str, child: Fragment | Source, *, order: int = 0) -> Fragment:
         port = self._port(name)

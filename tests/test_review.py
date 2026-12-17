@@ -69,6 +69,21 @@ class ReviewTests(unittest.TestCase):
         )
         self.assertTrue(siblings.closed)
 
+    def test_string_declarations_keep_explicit_identifier_slots(self):
+        for kind in ("def x():", "class x:"):
+            piece = compile_piece(f"astichi_import(x)\n{kind} pass")
+            literal = piece.bind_identifier(x="other")
+            self.assertEqual(literal.root.body.statements[1].name, "x")
+            slot = compile_piece(kind.replace(" x", " x__astichi_arg__") + " pass")
+            self.assertEqual([h.name for h in slot.holes], ["x"])
+            self.assertTrue(slot.bind_identifier(x="other").closed)
+
+    def test_unpacked_import_requires_flat_name_targets(self):
+        for target in ("x, (y, z)", "x, *rest", "owner.x, y"):
+            loop = compile_piece(f"astichi_import(x)\nfor {target} in rows: pass")
+            with self.assertRaisesRegex(Unsupported, "unsupported For"):
+                loop.bind_identifier(x="other").definition()
+
     def test_reserved_sort_keyword(self):
         target = compile_piece("return sorted(astichi_hole(body),key=lambda v:v.rank)")
         with self.assertRaisesRegex(ValueError, "duplicate keyword"):

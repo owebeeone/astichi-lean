@@ -95,6 +95,8 @@ class ImportName(Node):
     name: str | Node
     line: int
     column: int
+    shell: bool = True
+    forwarded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,7 +328,7 @@ class Delete(Node):
 @dataclass(frozen=True, slots=True)
 class Handler(Node):
     body: Block
-    name: str | Node | None
+    name: str | None
     handler: Block
 
 
@@ -338,7 +340,7 @@ class Context(Node):
 
 @dataclass(frozen=True, slots=True)
 class UnpackLoop(Node):
-    names: tuple[str, ...]
+    names: tuple[str | Node, ...]
     source: Node
     body: Block
     otherwise: Block

@@ -98,6 +98,7 @@ class Lower:
                         *entry,
                         getattr(node, "lineno", 1),
                         getattr(node, "col_offset", 0) + 1,
+                        shell=not local_scope,
                     )
                 )
             elif isinstance(node, ast.Expr) and (
@@ -146,9 +147,9 @@ class Lower:
                 orelse=[],
                 finalbody=[],
             ):
-                return ir.Handler(
-                    self.block(b), self.local(x) if x else None, self.block(h)
-                )
+                # ExceptHandler.name is a literal string. Astichi visits the
+                # Name nodes in the handler, but never rewrites this alias.
+                return ir.Handler(self.block(b), x, self.block(h))
             case ast.With(
                 items=[ast.withitem(context_expr=c, optional_vars=None)], body=b
             ):
@@ -208,12 +209,9 @@ class Lower:
                 return ir.Conditional(self.expr(t), self.block(y), self.block(z))
             case ast.For(
                 target=ast.Tuple(elts=names), iter=source, body=b, orelse=e
-            ) if all(
-                isinstance(x, ast.Name) and isinstance(self.local(x.id), str)
-                for x in names
-            ):
+            ) if all(isinstance(x, ast.Name) for x in names):
                 return ir.UnpackLoop(
-                    tuple(x.id for x in names),
+                    tuple(self.local(x.id) for x in names),
                     self.expr(source),
                     self.block(b),
                     self.block(e),
