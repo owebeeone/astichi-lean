@@ -161,6 +161,11 @@ source interface reports these conflicts as unsupported. An open import
 and an independently fixed name can become compatible after matching
 `.bind_identifier` calls.
 
+**Known binding limits.** An inserted class with a local import and a
+slice bound after projection can still admit incorrect models. See the
+[reproductions](dev-docs/BindingIdentityReviewFindings.md). Use the
+materialized executable tree for those cases.
+
 Inside a function, use an explicit `astichi_pass` to share a read across
 fragments, including a read of an injected parameter. Two ordinary reads
 with the same spelling in different fragments can refer to distinct names

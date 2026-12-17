@@ -2,8 +2,11 @@
 
 ## Review brief
 
-DRAFT for independent Code including Surface and State review. This is
-the user's new decision following the [previous gate](NamePhaseReviewFindings.md).
+**NO-GO** after independent Code including Surface and State review.
+See [the checkpoint](CurrentProgramCheckpoint.md) for the reviewed commits
+and [open findings](BindingIdentityReviewFindings.md) for the two blockers.
+
+The user authorized this correction following the [previous gate](NamePhaseReviewFindings.md).
 
 > Okay, go ahead and resolve binding identity rather than just spelling, fix the two remaining defects, commit it and put it through another review loop.
 

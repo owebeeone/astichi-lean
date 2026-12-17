@@ -2,6 +2,65 @@
 
 18 December 2026
 
+**Status — NO-GO at `1f4d470090600a8f0994c037d600453d8be0cc4f`.**
+The two [original defects](NamePhaseReviewFindings.md) are closed.
+The review ended after the initial review and three corrections.
+Two further [confirmed defects with runnable examples](BindingIdentityReviewFindings.md)
+still allow Lean to check an incorrect model. Further changes require a
+new decision under the review-loop limit.
+
+## Binding identity
+
+The [brief](AstichiLeanBindingIdentity.md) records the new authorization
+after the [preceding review](NamePhaseReviewFindings.md). Both inherited
+failures were reproduced at `21d7e2012831620cab7661462dfdaf371b9c1e72` and independently
+verified closed on the first revision. The fixes and reviews affect only
+the translator, fixtures, tests and documentation in this repository.
+Astichi, YIDL and Lifecycle served as read-only inputs.
+
+| Reviewed implementation | Independent verdicts and corrections |
+|---|---|
+| `6815ce63c59be3427cef9d4c22ac5fe5c5212da2` | [Code](AstichiLeanBindingIdentity-ReviewCode.md) and [State](AstichiLeanBindingIdentity-ReviewState.md) reported **NO-GO**. Both identified supplied writes, inline expressions and class headers. State also identified a competing row. The owner reproduced the class case and an overlapping parameter read. [Remediation 1](AstichiLeanBindingIdentity-RemPlan-1.md) addressed the seven reviewer IDs and both owner controls. |
+| `c8027c13c089739fafc304afa42478ed527ad8c6` | [Code](AstichiLeanBindingIdentity-ReviewCode-1.md) and [State](AstichiLeanBindingIdentity-ReviewState-1.md) verified those closures and reported **NO-GO**. Both found late inline substitution and a child supplying its own destination. Code also found a class projection gap. [Remediation 2](AstichiLeanBindingIdentity-RemPlan-2.md) addressed the four IDs. |
+| `5f2d542ab1b06e5f068569e129bfad5f2b2230dc` | [Code](AstichiLeanBindingIdentity-ReviewCode-2.md) and [State](AstichiLeanBindingIdentity-ReviewState-2.md) verified those closures and returned **NO-GO**. Both found missing class-local declarations in enclosing checks. State also found an intermediate wrapper with no import. [Remediation 3](AstichiLeanBindingIdentity-RemPlan-3.md) covered the three local IDs. |
+| `1f4d470090600a8f0994c037d600453d8be0cc4f` | [Code](AstichiLeanBindingIdentity-ReviewCode-3.md) and [State](AstichiLeanBindingIdentity-ReviewState-3.md) closed the preceding findings. **NO-GO**. Both found a class-local import incorrectly extending ownership through a wrapper. State found stale projection checks. These three P0 IDs represent two distinct open defects. |
+
+Two rounds changed the internal representation or resolution path.
+Each had a fresh pair of reviewers. Code classified the separate lookup
+logic as an architectural cause in the first re-review. The second pair
+classified the remaining issues as local. The same pair rechecked the
+third and final local patch. Blind convergence concerned three cases
+initially, then two substitution failures, then the class environment.
+
+### Checks on `1f4d470090600a8f0994c037d600453d8be0cc4f`
+
+* Black passed. The offline wheel declared zero runtime dependencies.
+  All 44 tests passed on each of Python 3.12.12, 3.13.12, 3.14.7 and 3.15.2.
+* Lean checked 563 Scope examples with warnings fatal. A separate run
+  rejected all 51 deliberately incorrect equations. The independent
+  application with the actual private key preserves 22, and the explicit
+  writer followed by the reader returns 2. Real Astichi output agreed
+  with collision detection in all 14 forwarding patterns for one to
+  three wrappers.
+* All 121 Lifecycle resources translated. Leanchecker replayed Survey,
+  Scope, Factory, Guard, Cycle and Renamed. Python and Lean agreed on
+  1,062 graph executions, all 32 graph mutations were rejected and the
+  generated Cycle file remained byte-identical to the prior baseline.
+
+The [identity fixture](../examples/identity.py) demonstrates independent
+application with the client's actual private identifier. Raw overlapping
+identities can require a materialized tree. An independently hand-wired
+Lean application still relies on the caller supplying compatible names.
+These checks do not establish universal correspondence with Python.
+The separate [P3-3](AstichiLeanNamePhase-ReviewCode-1.md) performance
+observation concerns growth of nested symbolic sort expressions. Sharing
+their argument computations would be a separate optimization. It does
+not block this correction. No production client defect was confirmed.
+
+## Previous checkpoint
+
+18 December 2026
+
 **Status — NO-GO at `30e664fcdf3a75de4aa84d299860dc77c1ed9837`.**
 The resolver is consolidated and the three original witnesses are closed.
 Both independent reviewers withheld acceptance after the initial review
