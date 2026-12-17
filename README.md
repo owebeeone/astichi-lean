@@ -169,10 +169,17 @@ name arguments explicitly.
 A computation in a comprehension filter or result takes the current
 machine. The hole in `[astichi_hole(element) for x in xs]` has type
 `Machine S → Operand S`. Use `fun row => checkX.operand row "x"` to read
-the row's local `x`. That local takes precedence over an enclosing import when inserting into
-the row. A comprehension authored inside the inserted fragment can itself
-request an explicit outer reference. The enclosing name then passes through
-that fragment's row and through intermediate insertions.
+the row's local `x`. After filling this hole with a free outer read, pass
+`"x"` to the filled term for the same result. An ordinary unbound
+`astichi_pass(x)` still needs a supplier such as `.bind_identifier(x="x")`.
+
+Scope depends on which fragment declares the name. If the comprehension's
+own fragment imports `x`, the row masks that import for an insertion into
+the filter or result. Astichi renames the row target along with the import.
+If the import belongs to an enclosing fragment instead, the intermediate
+row keeps its spelling and the inserted outer read can still receive
+`"renamed"`. A separate import in an argument payload remains visible
+through rows that bind other names.
 The same extra machine argument applies to call arguments and element
 lists used there. Identifier and external value parameters stay constant.
 See the [scope comparisons](examples/scope.py) for working applications.

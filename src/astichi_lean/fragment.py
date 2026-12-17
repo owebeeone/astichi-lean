@@ -130,8 +130,12 @@ def transform(
     ):
         owner = enclosing_scope(owner, node)
     if isinstance(node, (ir.Collect, ir.Comprehension)):
-        inherited = owner.statements if isinstance(owner, ir.Block) else ()
-        row = ir.Block((*inherited, *(ir.ExportName(k) for k in row_names(node))))
+        # Astichi renames a row target together with a declaration in this
+        # part. Only those declarations need masking. A row alone must not
+        # fix a free outer read that a later enclosing insertion may rename.
+        local = supplies_of(owner)
+        masks = tuple(ir.ExportName(k) for k in row_names(node) if k in local)
+        row = enclosing_scope(owner, ir.Block(masks)) if masks else owner
         return replace(
             node,
             source=transform(node.source, name, part, owner, outer),

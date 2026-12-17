@@ -144,6 +144,11 @@ compares the open application with a separately emitted intermediate
 definition for every machine and supplied name. Five ways of filling
 and binding each example match the translation of Astichi's executable
 tree for `x="renamed"`.
+The intermediate row example returns `[45, 45]`. Two argument payloads
+carry the same rename across an inner comprehension. With positional
+and keyword calls respectively, both insertion orders return `[23, 23]`
+and `[[23], [23]]` on the example machine. Their independently emitted
+arguments require no additional name for the bound import.
 Hand-wired open terms require matching name arguments and the generated
 operand pair. The theorem does not cover mismatched manual arguments.
 

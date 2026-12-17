@@ -55,9 +55,11 @@ def scope_module():
             case _:
                 raise AssertionError("expected an expression")
         defs.append(element.definition(f"rowValue{offset}"))
-        compare(f"rows{offset}", opened.fill("body", element), emitted(rows, expr))
+        compare(
+            f"rows{offset}", opened.fill("body", element), emitted(rows, expr), ' "x"'
+        )
         equations.append(
-            f'example {{S : Type}} (m : Machine S) : openRows m (fun row => rowValue{offset}.operand row "x") = rows{offset} m := rfl'
+            f'example {{S : Type}} (m : Machine S) : openRows m (fun row => rowValue{offset}.operand row "x") = rows{offset} m "x" := rfl'
         )
         shadow = astichi.compile(
             "astichi_import(x)\nreturn [astichi_hole(body) for x in [1,2]]"
@@ -182,6 +184,73 @@ def scope_module():
         inner,
         "sharedName m k (rowValue1.operand m k)",
     )
+
+    nested(
+        "rowName",
+        "return [astichi_pass(x,outer_bind=True)+astichi_hole(b) for x in [1,2]]",
+        leaf,
+        inner,
+        "rowName m k (fun row => rowValue1.operand row k)",
+    )
+
+    for label, call_src, argument, projection in (
+        (
+            "byKey",
+            "f(**astichi_hole(n))",
+            "v=[astichi_hole(b) for y in [1]]",
+            ".keywords",
+        ),
+        ("byPosition", "fn(astichi_hole(n))", "[astichi_hole(b) for y in [0]]", ""),
+    ):
+        host = astichi.compile(f"return [{call_src} for x in [1,2]]")
+        payload = astichi.compile(
+            f"astichi_funcargs({argument},__astichi_ph_0__=astichi_import(x))"
+        )
+        builder = astichi.build()
+        builder.add.Root(host)
+        builder.add.Payload(payload.bind_identifier(x="renamed"))
+        builder.add.Leaf(leaf)
+        builder.Root.n.add.Payload()
+        builder.Payload.b.add.Leaf()
+        materialized = fragment(builder.build().to_executable_ast())
+        call = fragment(host.tree)
+        args = fragment(payload.tree).bind_identifier(x="renamed")
+        filled = args.fill("b", inner)
+        defs.extend(
+            [
+                call.definition(label + "Host"),
+                args.definition(label + "Payload"),
+                filled.definition(label + "Filled"),
+                materialized.definition(label + "Actual"),
+                call.fill("n", filled).definition(label + "Inside"),
+                call.fill("n", args).fill("b", inner).definition(label + "Outside"),
+            ]
+        )
+        equations.extend(
+            [
+                f'example {{S : Type}} (m : Machine S) : {label}Payload m (fun r => rowValue1.operand r "renamed") = {label}Filled m := rfl',
+                f"example {{S : Type}} (m : Machine S) : {label}Host m (fun r => ({label}Filled r){projection}) = {label}Actual m := rfl",
+                f"example {{S : Type}} (m : Machine S) : {label}Inside m = {label}Actual m := rfl",
+                f"example {{S : Type}} (m : Machine S) : {label}Outside m = {label}Actual m := rfl",
+            ]
+        )
+
+    equations.append("""
+def scopeEnv : Locals := fun k => some (.int (if k = "renamed" then 22 else 11))
+def scopeMachine : Machine Locals := { basic with
+  invokeNamed := fun _ _ args => match args with
+    | [("v",v)] => pureE v
+    | _ => unknown "keyword"
+  invoke := fun _ args => match args with
+    | [.items [v]] => pureE v
+    | _ => unknown "positional" }
+example : (rowNamePart basic "renamed" scopeEnv).1 =
+    .error (.returned (.items [.int 45,.int 45])) := rfl
+example : (byKeyOutside scopeMachine scopeEnv).1 =
+    .error (.returned (.items [.items [.int 23],.items [.int 23]])) := rfl
+example : (byPositionOutside scopeMachine scopeEnv).1 =
+    .error (.returned (.items [.int 23,.int 23])) := rfl
+""")
 
     keyed = astichi.compile("return sorted(astichi_hole(body),key=lambda v:v.rank)")
     values = astichi.compile("astichi_funcargs(xs)")

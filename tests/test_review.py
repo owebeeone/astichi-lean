@@ -159,8 +159,8 @@ class ReviewTests(unittest.TestCase):
         )
         model.append("""
 open AstichiLean
-example {S : Type} (m : Machine S) : rows m (fun row => elem0.operand row "x") = filled0 m := rfl
-example {S : Type} (m : Machine S) : rows m (fun row => elem1.operand row "x") = filled1 m := rfl
+example {S : Type} (m : Machine S) (k : String) : rows m (fun row => elem0.operand row k) = filled0 m k := rfl
+example {S : Type} (m : Machine S) (k : String) : rows m (fun row => elem1.operand row k) = filled1 m k := rfl
 example : (rows basic (fun row => elem0.operand row "x") (fun _ => some (.int 7))).1 =
     .error (.returned (.items [.int 1, .int 2])) := rfl
 example : (rows basic (fun row => elem1.operand row "x") (fun _ => some (.int 99))).1 =
