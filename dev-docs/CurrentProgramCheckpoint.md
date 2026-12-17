@@ -2,7 +2,73 @@
 
 18 December 2026
 
-**Status — NO-GO at `804deb8e76e2f9f9186a695d108445329b83aaf9`.**
+**Status — NO-GO at `df9e3235036cc0e3182efc7b54152652bddd2993`.**
+The original frozen outer-name defect is fixed. Both reviewers closed
+the prior witnesses. Four separate blockers remain, including two
+cases where the composed term disagrees with the materialized program.
+See [the findings and executable reproductions](NestedNameReviewFindings.md).
+
+## Focused review of nested names
+
+The new operator request authorized a separate correction of
+[the outstanding composition defect](NestedNamesFinding.md) and another
+dual review. The [brief](AstichiLeanNestedNames.md) limits changes to this
+package and its verification fixtures. All sibling projects remained
+read-only. No publication or workspace changes were requested.
+
+| Commit | Review and remediation | Disposition |
+|---|---|---|
+| `924ed141398d51b33dbe6765f19fafd8804457a4` | [Code](AstichiLeanNestedNames-ReviewCode.md), [State](AstichiLeanNestedNames-ReviewState.md), [plan 1](AstichiLeanNestedNames-RemPlan-1.md) | Both closed the original witnesses. Both independently identified lost argument imports. State also found capture by an intermediate row. Two distinct causes. |
+| `554a41f8d353446f8b6c2b43f32f4cbe277a25c2` | [Code](AstichiLeanNestedNames-ReviewCode-1.md), [State](AstichiLeanNestedNames-ReviewState-1.md), [plan 2](AstichiLeanNestedNames-RemPlan-2.md) | Both verified the two corrections. Both identified lost identity of a renamed row beneath another row. Four distinct causes including function-local imports, export capture and prefilled clause scope. Code identified row identity as an architectural cause. |
+| `e28f79abd253e4964a67a0493931359028322bd7` | [Code](AstichiLeanNestedNames-ReviewCode-2.md), [State](AstichiLeanNestedNames-ReviewState-2.md), [plan 3](AstichiLeanNestedNames-RemPlan-3.md) | Both verified the earlier corrections. Code identified two remaining propagation errors in transparent blocks and function signatures. State found a frozen name in a serialized marker. All three were classified as local. |
+| `df9e3235036cc0e3182efc7b54152652bddd2993` | [Code](AstichiLeanNestedNames-ReviewCode-3.md), [State](AstichiLeanNestedNames-ReviewState-3.md) | All prior witnesses closed. Two P0s and two P2s remain. The two reviewers found distinct failures in this round. |
+
+The fresh pairs replaced earlier reviewers because the generated
+signatures or row representation changed. Each pair received
+the prior counterexamples for its axis. All findings arose before any
+release. No production Lifecycle defect was demonstrated.
+
+### Verification of the focused correction
+
+* The installed wheel passed 29 tests on each of Python 3.12.12, 3.13.12,
+  3.14.7 and 3.15.2 with zero runtime dependencies. Black passed.
+* Lean 4.37.0 rejected the historical wrong equalities. The
+  [scope fixture](../examples/scope.py) includes 168 checks covering independently emitted
+  terms, intermediate applications, fill orders and executable Astichi
+  trees. An overlapping rename discovered during remediation now leads
+  to a diagnostic. See [validation](../VALIDATION.md#composition-checks)
+  for the counterexample.
+* All 121 Lifecycle definitions compiled. Leanchecker replayed Survey,
+  Scope, Factory, Guard, Cycle and Renamed. The 1,062 comparison cases
+  agreed and all 32 traversal mutations failed their proof checks.
+  The cycle module was byte-identical to the previous module.
+  [Its assumptions](CycleProofAssessment.md) remain unchanged.
+* Regenerate definitions that previously fixed free names. Supply matching
+  Lean name arguments explicitly, including the effective name of a
+  renamed row. The tests compare the supported examples, with the same
+  lowering and semantics on both sides. They cannot certify arbitrary
+  Python or independent client hygiene.
+
+### Disposition
+
+The four final findings violate the requested composition behavior using
+supported inputs. All are accepted as blockers. The review-loop skill
+permits two remediation rounds and one final local-only correction.
+This used all three. State identified the intermediate row case as a
+recurrence of the earlier row-identity cause. Neither reviewer identified
+a new architectural cause in the final round.
+
+Keep this revision unaccepted. A subsequent design should account for
+how Astichi treats each binding site across insertion boundaries before
+extending the name resolver again. The two P0 counterexamples are the
+first acceptance checks for that work.
+
+## Earlier package review
+
+The following record preserves the original review and the issue that
+triggered the focused correction above.
+
+**Earlier status — NO-GO at `804deb8e76e2f9f9186a695d108445329b83aaf9`.**
 The two final reviews independently found the same remaining composition
 defect. The graph theorem holds under its stated assumptions. Neither
 reviewer approved the general composition API.
@@ -64,7 +130,7 @@ No production Lifecycle fault was established. All exhibited faulty
 traversals were deliberately changed copies. The initial and subsequent
 defects recorded here were found during local review before any publication.
 
-## Next decision
+## Historical decision before the focused correction
 
 Code P0-8 and State P0-6 remain open on the same emitter path. The
 lane owner reproduced both examples directly with Lean. The graph proof
