@@ -329,16 +329,25 @@ class _Resolver:
             complete = binders.with_body(facts, body)
             suite = binders.Suite(facts, body, complete)
             facts = complete
-        names = {spelling(n) for n in facts.names}
-        # An insertion keeps its own spelling. Only the effective name
-        # of the host import can collide with a contributed binding.
-        effective = names | {spelling(n) for n in facts.contributed}
-        if any(
-            d.shell
-            and (d.source in names or spelling(scope.visible[d.source]) in effective)
-            for d in scope.site.here
-            if isinstance(d, ir.ImportName)
-        ):
+
+        def standalone(name):
+            # A free outer name retains a Lean parameter. Its default
+            # spelling is still relevant for standalone collision checks.
+            value = spelling(name)
+            return value.name if isinstance(value, ir.OuterName) else value
+
+        names = {standalone(n) for n in facts.names}
+        inserted = {standalone(n) for n in facts.contributed}
+
+        def collision(d):
+            if d.shell:
+                target = standalone(scope.visible[d.source])
+                return d.source in names or target in names or target in inserted
+            # A local import supplies explicit reads but leaves ordinary
+            # reads in the function using the original spelling.
+            return d.source in inserted
+
+        if any(collision(d) for d in scope.site.here if isinstance(d, ir.ImportName)):
             self.issues.append(
                 ir.Issue(
                     origin, facts.line, facts.column, "shadowed boundary name", path
@@ -398,8 +407,6 @@ class _Resolver:
                 inherited=tuple(inherited),
             )
 
-        if isinstance(node, (ir.Block, ir.Loop)):
-            self.sites[id(node)] = scope.site
         if isinstance(node, ir.Unknown):
             self.issues.append(replace(node.issue, path=path))
         if isinstance(node, (ir.Port, ir.OuterName)):
@@ -410,11 +417,18 @@ class _Resolver:
             if isinstance(node, ir.Port):
                 path = (*path, node.hole.name)
 
+        if isinstance(node, (ir.Function, ir.Class)):
+            # Include the definition's local imports in its binder check.
+            scope = self.declare(scope, directives(node.body), origin, path)
         if (
             isinstance(node, (ir.Block, ir.Function, ir.Class, ir.Lambda))
             and node.scope
         ):
             facts = node.scope
+            # A signature contributes its binders before local directives,
+            # even when the parameter was authored directly. A named
+            # function-body projection retains those same signature facts.
+            supplied = ()
             if isinstance(node, (ir.Function, ir.Lambda)):
                 supplied = tuple(
                     p.name
@@ -423,12 +437,13 @@ class _Resolver:
                     for part in slot.inserted
                     for p in declarations._entries(part.body)
                 )
-                facts = replace(facts, contributed=supplied)
+            facts = replace(facts, contributed=(*facts.names, *supplied))
             body = node if isinstance(node, ir.Block) else node.body
             scope = self.check(scope, facts, origin, path, body)
-        if isinstance(node, (ir.Function, ir.Class)):
-            # Signature, bases, decorators and body use one insertion site.
-            scope = self.declare(scope, directives(node.body), origin, path)
+        if isinstance(node, (ir.Block, ir.Loop)):
+            # Named function bodies are blocks with their own suite.
+            # Projection must see the checked site, including exclusions.
+            self.sites[id(node)] = scope.site
         if isinstance(node, ir.Handler) and "BaseException" in scope.ordinary:
             self.issues.append(
                 ir.Issue(

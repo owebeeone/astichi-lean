@@ -149,6 +149,51 @@ class ReviewTests(unittest.TestCase):
                     select(result).definition()
             select(partial.bind_identifier(x="other")).definition()
 
+    def test_excluded_statement_still_binds_function_local(self):
+        source = "astichi_import(x)\ndef fn():\n astichi_hole(a)\n return x"
+
+        def last(piece):
+            return project(piece, piece.root.body, start=-1)
+
+        for selector in (None, "fn"):
+            raw = compile_piece(source, function=selector)
+            partial = raw.fill("a", "renamed=5")
+            if selector is None:
+                partial = project(partial, partial.root.body.statements[-1].body)
+            for sliced in (
+                last(partial).bind_identifier(x="renamed"),
+                last(partial.bind_identifier(x="renamed")),
+            ):
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    sliced.definition()
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    last(sliced).definition()
+            last(partial).bind_identifier(x="other").definition()
+
+    def test_local_import_uses_source_for_shadowing(self):
+        for signature, statement, payload in [
+            ("a__astichi_param_hole__", "", "def astichi_params(x): pass"),
+            ("", "astichi_hole(a)\n ", "x=5"),
+        ]:
+            source = f"def fn({signature}):\n astichi_import(x)\n {statement}return x"
+            host = compile_piece(source)
+            for piece in (
+                host.fill("a", payload).bind_identifier(x="renamed"),
+                host.bind_identifier(x="renamed").fill("a", payload),
+            ):
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    piece.definition()
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    project(piece, piece.root.body.statements[0].body).definition()
+            host.fill("a", payload.replace("x", "renamed")).bind_identifier(
+                x="renamed"
+            ).definition()
+        for param in ("x", "k__astichi_arg__"):
+            src = f"def fn({param}):\n astichi_import(x)\n return x"
+            names = {} if param == "x" else {"k": "x"}
+            with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                compile_piece(src).bind_identifier(x="renamed", **names).definition()
+
     def test_discarded_fallback_binders(self):
         piece = compile_piece(
             "def fn():\n with astichi_hole(a) as astichi_fallback: p__astichi_arg__=5"

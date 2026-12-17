@@ -28,6 +28,10 @@ def project(
         node = replace(node, statements=selected)
     else:
         site = site.projection((node,))
+    if isinstance(node, ir.Block) and node.scope:
+        # Projection already carries the checked suite, including names
+        # bound by excluded statements. Do not restart it from the slice.
+        node = replace(node, scope=None)
     if site.here:
         if isinstance(node, ir.Loop):
             node = ir.Block((node,))

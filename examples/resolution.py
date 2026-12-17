@@ -244,6 +244,7 @@ example {S : Type} (m : Machine S) (k : String) :
     check_sorted(astichi, defs, equations, equal)
     check_signatures(astichi, root)
     check_sort_bindings(astichi, defs, equations, equal)
+    check_serialized_binders(astichi, defs, equal)
 
 
 def check_wrappers(astichi, root, row, defs, equations, equal):
@@ -754,4 +755,42 @@ def check_sort_bindings(astichi, defs, equations, equal):
             )
         ):
             defs.append(model.definition(label + str(i)))
+            equal(label + str(i) + " m", label + "Tree m")
+
+
+def check_serialized_binders(astichi, defs, equal):
+    """The standalone spelling can still be replaced by a parent."""
+    root = astichi.compile("astichi_import(renamed)\nastichi_hole(a)")
+    for label, fn, payload in [
+        (
+            "serializedParam",
+            "def fn(b__astichi_param_hole__): return x",
+            "def astichi_params(renamed): pass",
+        ),
+        ("serializedAssign", "def fn():\n astichi_hole(b)\n return x", "renamed=1"),
+    ]:
+        middle = astichi.compile("astichi_import(x)\n" + fn).bind_identifier(
+            x="renamed"
+        )
+        leaf = astichi.compile(payload)
+        a, b, c = map(compile_piece, (root.tree, middle.tree, leaf.tree))
+        stage = b.fill("b", c)
+        for piece in (stage, project(stage, stage.root.body.statements[-1].body)):
+            try:
+                piece.definition()
+            except Unsupported as exc:
+                if "shadowed boundary name" not in str(exc):
+                    raise
+            else:
+                raise AssertionError("serialized collision went undetected")
+        builder = astichi.build()
+        builder.add.Root(root.bind_identifier(renamed="other"))
+        builder.add.Middle(middle)
+        builder.add.Leaf(leaf)
+        builder.Root.a.add.Middle()
+        builder.Middle.b.add.Leaf()
+        actual = compile_piece(builder.build().to_executable_ast())
+        defs.append(actual.definition(label + "Tree"))
+        for i, result in enumerate(orders(a, b, c, renamed="other")):
+            defs.append(result.definition(label + str(i)))
             equal(label + str(i) + " m", label + "Tree m")

@@ -236,6 +236,14 @@ inputs. The forwarding checks compare symbolic and literal callees with
 empty keyword payloads in both orders. The scope fixture now has 465
 examples. All 38 wheel tests passed on each supported Python version.
 
+The [final local correction](dev-docs/AstichiLeanNamePhase-RemPlan-3.md)
+retains a named function's excluded bindings in a return slice. It
+checks local import collisions against the local spelling and standalone
+serialized suppliers against their default spelling. The same serialized
+fragments under a distinct enclosing rename agree with the materialized
+tree in all five orders. This brings the fixture to 475 Lean examples
+and the offline suite to 40 tests per supported Python version.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model
