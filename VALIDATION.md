@@ -249,7 +249,18 @@ The [binding identity fixture](examples/identity.py) brings Scope to
 explicit writes through imports, separate reads of the original spelling,
 loop targets and both binding orders. The ambiguous raw composition and
 its projections must fail before Lean emission. The offline wheel suite
-now has 42 tests per supported Python version.
+at this point had 42 tests per supported Python version.
+
+[Binding remediation 1](dev-docs/AstichiLeanBindingIdentity-RemPlan-1.md)
+adds real client checks of competing supplied writes, operand reads,
+class bases and suites, and comprehension targets. CPython runs the
+fixed fixtures with only `renamed` initialized to 22. An unbound read
+raises `NameError` in Python. Lean's basic machine reports that exact
+unbound name as unsupported. This checks detection of a missing binding.
+It does not model Python exception handling. The two positive controls
+use explicit sharing and a noncompeting row respectively. Scope reaches
+535 examples, 41 incorrect equations fail separately and the offline
+wheel passes 43 tests on each supported version.
 
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).

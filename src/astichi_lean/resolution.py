@@ -258,18 +258,16 @@ class _Scope:
             elif d.source in inserted:
                 return "shadowed boundary name"
 
-        # A host read and an ordinary write in an inserted block have
-        # distinct identities even if both spellings equal the destination
-        # of a local import. Explicit passes are not ordinary reads.
+        # A lexical import uses the host identity. This allows a writer
+        # and its host to share a slot, while still detecting an unrelated
+        # third part using that spelling. Explicit passes bypass hygiene.
         owners = {}
         for access in (*reads, *writes):
-            if access.supplier is None:
-                owners.setdefault(standalone(access.name), set()).add(access.owner)
+            owners.setdefault(standalone(access.name), set()).add(access.owner)
         for parameter in parameters:
             owners.setdefault(parameter, set()).add(())
-        for write in private:
-            target = standalone(write.name)
-            if len(owners[target]) > 1:
+        for target, origins in owners.items():
+            if len(origins) > 1:
                 return f"private binding {target!r} collides with another scope, use the materialized tree"
         return None
 

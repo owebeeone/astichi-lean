@@ -161,7 +161,14 @@ source interface reports these conflicts as unsupported. An open import
 and an independently fixed name can become compatible after matching
 `.bind_identifier` calls.
 
-Inside a function, an inserted `astichi_import(x, outer_bind=True)`
+Inside a function, use an explicit `astichi_pass` to share a read across
+fragments, including a read of an injected parameter. Two ordinary reads
+with the same spelling in different fragments can refer to distinct names
+after Astichi allocates storage. The resolver conservatively rejects
+overlaps that lack a shared binding. Inline expressions, comprehension
+targets and class headers participate even in unreachable code.
+
+An inserted `astichi_import(x, outer_bind=True)`
 followed by `x = 1` writes through the host's binding for `x`. An ordinary
 local assignment in another fragment has its own identity. If that
 private name collides with a host read, `.definition()` raises

@@ -1,5 +1,8 @@
 """Compare statement binding identities with real Astichi materialization."""
 
+import ast
+from textwrap import indent
+
 from astichi_lean import Unsupported, compile_fragment, project
 
 
@@ -142,3 +145,114 @@ example : (importSeparateNamed0 basic scopeEnv).2 "renamed" = some (.int 5) := r
 example : (importLoopNamed1 basic scopeEnv).2 "z" = some (.int 5) := rfl
 example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) := rfl
 """)
+
+    # Capture failures affect assembly even when the triggering statement
+    # is absent from a projection or never executes. Check real client keys.
+    defs.append(
+        'open AstichiLean in\ndef identityEnv : Locals := fun n => if n = "renamed" then some (.int 22) else none'
+    )
+
+    def collision(
+        label, suite, code, expected, leaf=None, *, inline=False, valid=False
+    ):
+        root = astichi.compile(
+            "def fn():\n    astichi_import(x)\n" + indent(suite, "    ")
+        )
+        writer = astichi.compile(code)
+        nested = "astichi_hole(b)" in code
+        builder = astichi.build()
+        builder.add.Host(root.bind_identifier(x="renamed"))
+        builder.add.Writer(writer)
+        builder.Host.a.add.Writer()
+        if leaf:
+            reader = astichi.compile(leaf)
+            builder.add.Reader(reader)
+            (builder.Writer if nested else builder.Host).b.add.Reader()
+            snippet = reader.tree.body[0].value if inline else reader.tree
+            read = compile_fragment(snippet)
+        tree = builder.build().to_executable_ast()
+        ns = {"renamed": 22}
+        exec(compile(ast.fix_missing_locations(tree), "<scope>", "exec"), ns)
+        try:
+            result = ns["fn"]()
+        except NameError as exc:
+            if expected is not NameError:
+                raise
+            outcome = f'.unsupported "unbound {exc.name}"'
+        else:
+            if result != expected:
+                raise AssertionError((label, ast.unparse(tree), result, expected))
+            val = (
+                f".items [.int {result[0]}]"
+                if isinstance(result, list)
+                else f".int {result}"
+            )
+            outcome = f".returned ({val})"
+        actual = compile_fragment(tree, function="fn")
+        defs.append(actual.definition(label + "Tree"))
+        equations.append(
+            f"example : ({label}Tree basic identityEnv).1 = .error ({outcome}) := rfl"
+        )
+
+        step = compile_fragment(writer.tree)
+        start = body(root)
+        variants = orders(start, step)
+        if leaf:
+            variants = tuple(f.fill("b", read) for f in variants) + (
+                start.fill("a", step).fill("b", read).bind_identifier(x="renamed"),
+            )
+            if nested:
+                variants += orders(start, step.fill("b", read))
+            else:
+                variants += orders(start.fill("b", read), step)
+        for index, candidate in enumerate(variants):
+            if valid:
+                # Include both a nested writer and a distinct comprehension row.
+                ident = f"{label}Order{index}"
+                defs.append(candidate.definition(ident))
+                equations.append(
+                    f"example : ({ident} basic identityEnv).1 = .error ({outcome}) := rfl"
+                )
+            else:
+                reject(candidate)
+                reject(project(candidate, candidate.root.body, start=-1))
+                reject(project(candidate, candidate.root.body, stop=2))
+
+    block = "astichi_hole(a)"
+    use = "astichi_pass(x,outer_bind=True)"
+    supplied = "astichi_import(x,outer_bind=True)\nx={}\nastichi_hole(b)"
+    for value in (1, 5):
+        collision(
+            f"ordinaryChild{value}",
+            block,
+            supplied.format(value),
+            23,
+            "return renamed+1",
+        )
+    collision(
+        "explicitChild", block, supplied.format(5), 6, f"return {use}+1", valid=True
+    )
+    collision(
+        "inlineLocal",
+        block,
+        "renamed=5\nreturn astichi_hole(b)",
+        NameError,
+        "renamed+1",
+        inline=True,
+    )
+    collision(
+        "inlinePair",
+        block,
+        f"renamed=5\nreturn astichi_hole(b)+{use}",
+        NameError,
+        "renamed",
+        inline=True,
+    )
+    row = block + "\nreturn [astichi_hole(b) for renamed in [17]]"
+    collision("rowConflict", row, "renamed=5", [6], use + "+1", inline=True)
+    collision("rowControl", row, "other=5", [18], use + "+1", inline=True, valid=True)
+    base = "class C(renamed): pass"
+    returning = "renamed=5\nreturn " + use
+    collision("lateBase", block + "\n" + base, returning, 22)
+    collision("earlyBase", "if False:\n    " + base + "\n" + block, returning, 22)
+    collision("classRead", block + "\nclass C:\n    a=renamed", returning, 22)

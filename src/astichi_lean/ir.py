@@ -305,6 +305,8 @@ class Part(Node):
     via: str | None = None
     enclosing: tuple[Frame, ...] = ()
     inherited: tuple[ScopeFacts, ...] = ()
+    # An explicit pass stays distinct from a local identifier slot after binding.
+    via_import: bool = False
 
 
 @dataclass(frozen=True, slots=True)

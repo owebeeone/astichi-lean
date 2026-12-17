@@ -42,7 +42,15 @@ class Box:
         self.assertFalse(base.issues)
         self.assertEqual([h.name for h in base.holes], ["params", "options"])
         supplied = base.fill("params", "def astichi_params(*, flag=True): pass")
-        result = supplied.fill("options", "def astichi_elif():\n    if flag: return 1")
+        implicit = supplied.fill(
+            "options", "def astichi_elif():\n    if flag: return 1"
+        )
+        with self.assertRaisesRegex(Unsupported, "private binding"):
+            implicit.definition()
+        result = supplied.fill(
+            "options",
+            "def astichi_elif():\n    if astichi_pass(flag, outer_bind=True): return 1",
+        )
         self.assertTrue(result.closed)
         self.assertIn('"flag"', result.definition())
         for key, bad in (

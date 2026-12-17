@@ -185,6 +185,18 @@ class ReviewTests(unittest.TestCase):
                 public.bind_identifier(x="renamed").definition()
             part.fill("b", "other=1\nz=other").bind_identifier(x="renamed").definition()
 
+    def test_private_reads_and_bound_pass_have_distinct_provenance(self):
+        source = "def fn():\n astichi_import(x)\n astichi_hole(a)\n return renamed"
+        root = compile_piece(source, function="fn").bind_identifier(x="renamed")
+        for read in ("renamed", "slot__astichi_arg__", "lambda renamed: 0"):
+            child = compile_piece("z=" + read)
+            if child.holes:
+                child = child.bind_identifier(slot="renamed")
+            with self.assertRaisesRegex(Unsupported, "private binding"):
+                root.fill("a", child).definition()
+        passed = compile_piece("z=astichi_pass(x)").bind_identifier(x="renamed")
+        root.fill("a", passed).definition()
+
     def test_excluded_statement_still_binds_function_local(self):
         source = "astichi_import(x)\ndef fn():\n astichi_hole(a)\n return x"
 

@@ -35,16 +35,20 @@ class _Part:
         )
 
     def occurrence(self, name: str | ir.Node, *, lexical: bool = True) -> ir.Binding:
-        # String-valued aliases and definition names cannot be substituted
-        # by a shell import. Explicit references always use a supplier.
-        if lexical:
-            if isinstance(name, ir.OuterName):
-                return ir.Binding(self.owner, name.name, name.name)
-            if isinstance(name, ir.Port) and isinstance(name.hole, ir.ImportedName):
-                return ir.Binding(self.owner, name.hole.name, name.hole.name)
-            if isinstance(name, str) and name in self.imports:
-                return ir.Binding(self.owner, name, name)
-        return ir.Binding(self.owner, name)
+        # Only ordinary lexical occurrences can alias a shell import.
+        supplier = name if lexical and name in self.imports else None
+        return ir.Binding(self.owner, name, supplier)
+
+
+def _explicit_read(name: str | ir.Node) -> bool:
+    """A pass requests an exact supplier. It creates no lexical name."""
+    return (
+        isinstance(name, ir.OuterName)
+        or isinstance(name, ir.Port)
+        and isinstance(name.hole, ir.ImportedName)
+        or isinstance(name, ir.Part)
+        and name.via_import
+    )
 
 
 def with_body(
@@ -55,7 +59,7 @@ def with_body(
     writes = list(facts.writes)
     selected_owner = facts.owner
 
-    def collect(node, part, rows=frozenset()):
+    def collect(node, part):
         nonlocal selected_owner
         if id(node) in omit:
             selected_owner = part.owner
@@ -64,31 +68,44 @@ def with_body(
             case ir.Port(inserted=parts, fallback=default):
                 for index, child in enumerate(parts):
                     owner = (*part.owner, f"{node.hole.name}[{index}]")
-                    collect(child.body, _Part.at(owner, child.body), rows)
+                    collect(child.body, _Part.at(owner, child.body))
                 if not parts and default is not None:
-                    collect(default, part, rows)
+                    collect(default, part)
                 return
             case ir.Part(body=child):
-                # Inline expressions occupy their caller's lexical context.
-                collect(child, part, rows)
+                # Sharing the caller's substitution map does not make two
+                # separately authored expressions the same lexical owner.
+                if node.via:
+                    part = _Part.at((*part.owner, node.via), child)
+                collect(child, part)
                 return
-            case ir.Function(name) | ir.Class(name):
+            case ir.Class(name):
+                # Astichi allocates names across the class header and body.
+                # Nested method bodies form separate function scopes.
+                writes.append(part.occurrence(name, lexical=False))
+                for child in (*node.decorators, *node.bases, node.body):
+                    collect(child, part)
+                return
+            case ir.Function(name):
                 writes.append(part.occurrence(name, lexical=False))
                 return
             case ir.Lambda(parameters=params, body=expr):
                 # Unlike a nested def, a lambda can share the enclosing
                 # collision domain. Include defaults and free reads.
-                collect(params, part, rows)
-                collect(expr, part, rows)
+                collect(params, part)
+                collect(expr, part)
                 return
+            case ir.Parameter(name=name):
+                # A lambda binder can be renamed even when unused.
+                reads.append(part.occurrence(name))
             case ir.ScopeFacts() | ir.Frame():
                 return
             case ir.Assign(ir.Local(name), value):
                 writes.append(part.occurrence(name))
-                collect(value, part, rows)
+                collect(value, part)
                 return
             case ir.Local(name):
-                if name not in rows:
+                if not _explicit_read(name):
                     reads.append(part.occurrence(name))
                 return
             case ir.Delete(name) | ir.Loop(name):
@@ -100,13 +117,12 @@ def with_body(
             case ir.ImportName() | ir.ExportName():
                 return
             case ir.Collect() | ir.Comprehension():
-                collect(node.source, part, rows)
+                # A row target can be freshened in the presence of another
+                # part. It participates in hygiene but never writes the suite.
                 targets = (node.name,) if isinstance(node, ir.Collect) else node.names
-                for expression in (*node.filters, node.value):
-                    collect(expression, part, rows.union(targets))
-                return
+                reads.extend(part.occurrence(n) for n in targets)
         for child in children(node):
-            collect(child, part, rows)
+            collect(child, part)
 
     collect(body, _Part.at(facts.owner, body))
     return replace(

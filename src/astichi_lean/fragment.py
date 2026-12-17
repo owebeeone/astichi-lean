@@ -30,7 +30,9 @@ def transform(
                     raise ValueError(f"{name} has no available fallback")
                 return node.fallback
             if not isinstance(node.hole, ir.VARIADIC):
-                return replace(part, via=name)
+                return replace(
+                    part, via=name, via_import=isinstance(node.hole, ir.ImportedName)
+                )
             items = sorted((*node.inserted, part), key=lambda c: c.order)
             return ir.Port(node.hole, inserted=tuple(items))
         return descend(node, at, visit)
