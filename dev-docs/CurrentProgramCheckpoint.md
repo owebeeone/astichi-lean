@@ -2,6 +2,59 @@
 
 18 December 2026
 
+**Status — NO-GO at `30e664fcdf3a75de4aa84d299860dc77c1ed9837`.**
+The resolver is consolidated and the three original witnesses are closed.
+Both independent reviewers withheld acceptance after the initial review
+and three remediation rounds. The [two remaining defects and runnable
+examples](NamePhaseReviewFindings.md) concern function-local imports.
+One permits a false proof about the generated program. The other rejects
+a correct writer. The review-loop limit applies. Further implementation
+requires a new decision on redesign or acceptance of the limitation.
+
+## Single name resolution phase
+
+The [brief](AstichiLeanNamePhase.md) records the user's authorization
+and the original open-composition requirement. The previous capped
+review ended at `7c89696`. The three examples in its [findings](NameResolutionReviewFindings.md)
+were reproduced before work began at `0e28a4c0c4f31c4d3d2009980a4e7da755d9f811`.
+All changes are local to `astichi-lean`. No production clients, graph
+theorem, dependencies or workspace settings changed.
+
+| Reviewed implementation | Independent verdicts and disposition |
+|---|---|
+| `0cf4b21e1f98f10aa3afd1c3606c94a2331060c4` | [Code](AstichiLeanNamePhase-ReviewCode.md) and [State](AstichiLeanNamePhase-ReviewState.md) confirmed the three original witnesses. Both rejected the revision. They independently identified shadowing with symbolic parameters, missing projection checks, argument lanes and receiver matching. [Remediation 1](AstichiLeanNamePhase-RemPlan-1.md) also covered external attributes and erased identifier arguments. |
+| `2b5a1ff8a66f8886e67677e90aab5d0eb142cf8d` | Replacement [Code](AstichiLeanNamePhase-ReviewCode-1.md) and [State](AstichiLeanNamePhase-ReviewState-1.md) reviewers closed all ten preceding blocking IDs. Both rejected live binding omissions, retained fallback ports and forwarded arguments. [Remediation 2](AstichiLeanNamePhase-RemPlan-2.md) covered all five new blocking IDs. |
+| `1fc4fdc046bbd35adc33d3fa7d046aacf28c1971` | Replacement [Code](AstichiLeanNamePhase-ReviewCode-2.md) and [State](AstichiLeanNamePhase-ReviewState-2.md) reviewers closed those witnesses. Both identified the same incorrect result for a return slice. They also found local and serialized import collisions. Both classified these failures as local. [Remediation 3](AstichiLeanNamePhase-RemPlan-3.md) addressed the four IDs together. |
+| `30e664fcdf3a75de4aa84d299860dc77c1ed9837` | [Code](AstichiLeanNamePhase-ReviewCode-3.md) and [State](AstichiLeanNamePhase-ReviewState-3.md) rechecked the final local correction. Both verified closure of their previous findings. Both found the valid imported writer rejection. State also found a false composition involving a private write. **NO-GO**. |
+
+The first two corrections changed the shared representation and call
+paths. Each had a new independent pair. The same two reviewers returned
+for the final local patch. This gate covers the resolver, live binding
+checks, projections and their generated Lean applications. It gives no
+general proof of Python correspondence.
+
+### Verification on the last reviewed revision
+
+* Black passed. The offline wheel declared no runtime dependencies.
+  All 40 tests passed on each of Python 3.12.12, 3.13.12, 3.14.7 and 3.15.2.
+* Lean checked 475 Scope examples with warnings fatal. A separate run
+  rejected all 29 incorrect equations. CPython checks on the materialized
+  trees confirmed the direct and renamed calls, the two projected reads,
+  and the name errors from the conflicting symbolic parameters.
+* The [full survey](../VALIDATION.md) translated 121 Lifecycle resources.
+  Leanchecker replayed Survey, Scope, Factory, Guard, Cycle and Renamed.
+  The 1,062 graph executions matched and all 32 deliberate faults failed
+  verification. The generated Cycle file was byte-identical to the baseline,
+  SHA-256 `4ac9757ebc3c9f98f583700c53d43dc05120e09142df23cc75eada8dff51960c`.
+* The scope check is specific to the supported inputs and assumptions.
+  Independently supplied strings must satisfy the binding checks. A caller
+  supplying an entire key lambda through an opaque argument list cannot
+  rely on specialized sorting. Use the materialized tree for that case.
+
+No push, tag or release. The subsequent records commit contains documentation only.
+
+## Historical checkpoint before the single resolution phase
+
 **Status — NO-GO at `7c89696b1414e6162e1fe84b27003059d5a8bdc5`.**
 All four original examples are fixed. The final pair reported three
 additional blockers, one P0 and two P2s. See the [findings and runnable
