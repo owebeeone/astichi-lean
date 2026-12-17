@@ -84,8 +84,7 @@ def with_body(
                 # Astichi allocates names across the class header and body.
                 # Nested method bodies form separate function scopes.
                 writes.append(part.occurrence(name, lexical=False))
-                scope = part.scope.declare(directives(node.body))
-                local = replace(part, scope=scope)
+                local = replace(part, scope=part.scope.declare(directives(node.body)))
                 for child in (*node.decorators, *node.bases, node.body):
                     collect(child, local)
                 return
@@ -110,6 +109,16 @@ def with_body(
             case ir.Local(name):
                 if not _explicit_read(name):
                     reads.append(part.occurrence(name))
+                elif isinstance(name, ir.OuterName) and any(
+                    isinstance(d, ir.ImportName)
+                    and not d.shell
+                    and not isinstance(d.name, ir.OuterName)
+                    and d.source == name.name
+                    for d in scope.site.here
+                ):
+                    # A pass to this function's explicit import protects
+                    # the destination even without an ordinary host read.
+                    reads.append(ir.Binding((), scope.visible[name.name]))
                 return
             case ir.Delete(name) | ir.Loop(name):
                 writes.append(part.occurrence(name))

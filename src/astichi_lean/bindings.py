@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Protocol
 
-from .fragment import Fragment, compile_fragment
+from .fragment import Fragment, compile_fragment, _compile_tree
 from .ir import Identifier, Unsupported
 
 type Path = tuple[str | int, ...]
@@ -120,16 +120,73 @@ def _node(root: ast.AST, path: Path) -> ast.AST:
     return current
 
 
+@dataclass
+class _Open:
+    """A composed term whose occurrence arguments have not been supplied yet."""
+
+    template: Fragment
+    filled: Fragment
+    children: tuple[tuple[str, _Open], ...]
+    flat: ast.Module
+    relative: tuple[tuple[ast.Name | ast.arg, str], ...]
+    function: str | None
+    origin: str
+
+    def bind(self, names: dict[str, Decision]) -> Assembly:
+        bindings = tuple(
+            (h.name, names[h.name])
+            for h in self.template.holes
+            if isinstance(h, Identifier) and h.name in names
+        )
+        fragment = self.filled.bind_identifier(
+            **{
+                h.name: names[h.name].emitted_name
+                for h in self.filled.holes
+                if isinstance(h, Identifier) and h.name in names
+            }
+        )
+        if fragment.issues:
+            raise Unsupported("\n".join(map(str, fragment.issues)))
+        if fragment.holes:
+            raise Unsupported(f"unaccounted inputs at {self.origin}: {fragment.holes}")
+        for node, key in self.relative:
+            _rename(node, names[key].emitted_name)
+        reference = compile_fragment(
+            self.flat, function=self.function, origin=self.origin
+        )
+        if not reference.closed:
+            raise Unsupported(
+                f"unsupported executable at {self.origin}: {reference.issues or reference.holes}"
+            )
+        children = tuple((key, child.bind(names)) for key, child in self.children)
+        return Assembly(self.template, bindings, children, fragment, reference)
+
+
+def _rename(node: ast.AST, value: str) -> None:
+    if isinstance(node, ast.Name):
+        node.id = value
+    elif isinstance(node, ast.arg):
+        node.arg = value
+    else:
+        raise Unsupported("invalid name occurrence")
+
+
 class _Assembly:
-    def __init__(self, snapshot: Snapshot):
+    def __init__(
+        self,
+        template: ast.Module,
+        statements: tuple[Placement, ...],
+        decisions: tuple[Decision, ...],
+    ):
         # Other structural producers can expose a shared tree. Replaying
         # evidence must never change the reference used for the comparison.
-        self.tree = deepcopy(snapshot.template)
+        self.tree = deepcopy(template)
+        self.replay = deepcopy(template)
         self.routes: dict[ast.stmt, tuple[int, ...]] = {}
         self.slots: dict[ast.Name | ast.arg, str] = {}
         self.decisions: dict[str, Decision] = {}
         origins: dict[int, tuple[tuple[int, ...], str]] = {}
-        for placement in snapshot.statements:
+        for placement in statements:
             stmt = _node(self.tree, placement.path)
             if not isinstance(stmt, ast.stmt) or stmt in self.routes:
                 raise Unsupported(f"invalid statement evidence at {placement.path!r}")
@@ -143,7 +200,7 @@ class _Assembly:
                     raise Unsupported(f"inconsistent block identity {number}")
                 route = (*route, number)
             self.routes[stmt] = route
-        for index, decision in enumerate(snapshot.decisions):
+        for index, decision in enumerate(decisions):
             name = _node(self.tree, decision.path)
             if not isinstance(name, (ast.Name, ast.arg)) or name in self.slots:
                 raise Unsupported(f"invalid name evidence at {decision.path!r}")
@@ -161,18 +218,14 @@ class _Assembly:
                 raise Unsupported("missing statement evidence")
             if isinstance(node, (ast.Name, ast.arg)) and node not in self.slots:
                 raise Unsupported("missing name evidence")
-        # Replay into the unrenamed input. The executable tree is only an
-        # independent structural check, never the source of a slot value.
-        for node, slot in self.slots.items():
-            value = self.decisions[slot].emitted_name
-            if isinstance(node, ast.Name):
-                node.id = value
-            else:
-                node.arg = value
-        if ast.dump(self.tree) != ast.dump(snapshot.tree):
+
+    def check(self, executable: ast.Module) -> None:
+        for decision in self.decisions.values():
+            _rename(_node(self.replay, decision.path), decision.emitted_name)
+        if ast.dump(self.replay) != ast.dump(executable):
             raise Unsupported("stale binding evidence or mismatched executable tree")
 
-    def build(self, function: str | None) -> Assembly:
+    def build(self, function: str | None) -> _Open:
         if function is None:
             return self.block(self.tree, ())
         matches = [
@@ -189,7 +242,7 @@ class _Assembly:
 
     def block(
         self, module: ast.Module, route: tuple[int, ...], function: str | None = None
-    ) -> Assembly:
+    ) -> _Open:
         # The snapshot owns the spelling. Turn reads into explicit inputs,
         # so later composition cannot reinterpret them as implicit captures.
         children = []
@@ -226,20 +279,6 @@ class _Assembly:
             return result
 
         def visit(node: ast.AST) -> ast.AST:
-            if isinstance(node, ast.Name):
-                slot = self.slots[node]
-                if isinstance(node.ctx, ast.Load):
-                    return ast.copy_location(
-                        ast.Call(
-                            func=ast.Name(id="astichi_pass", ctx=ast.Load()),
-                            args=[ast.Name(id=slot, ctx=ast.Load())],
-                            keywords=[],
-                        ),
-                        node,
-                    )
-                node.id = slot + "__astichi_arg__"
-            elif isinstance(node, ast.arg):
-                node.arg = self.slots[node] + "__astichi_arg__"
             for key, value in ast.iter_fields(node):
                 if isinstance(value, ast.AST):
                     setattr(node, key, visit(value))
@@ -255,32 +294,25 @@ class _Assembly:
             return node
 
         origin = "snapshot" + "".join(f".block{i}" for i in route)
-        # Compile the already checked tree before replacing any occurrences.
-        # This second lowering has no synthetic identifiers or block markers.
-        reference = compile_fragment(module, function=function, origin=origin)
-        if reference.issues or not reference.closed:
-            raise Unsupported(
-                f"unsupported executable at {origin}: {reference.issues or reference.holes}"
-            )
+        memo = {}
+        flat = deepcopy(module, memo)
+        relative = tuple(
+            (memo[id(node)], key)
+            for node, key in self.slots.items()
+            if id(node) in memo
+        )
         visit(module)
-        template = compile_fragment(module, function=function, origin=origin)
-        bindings = tuple(
-            (h.name, self.decisions[h.name])
-            for h in template.holes
-            if isinstance(h, Identifier) and h.name in self.decisions
-        )
-        fragment = template.bind_identifier(
-            **{name: binding.emitted_name for name, binding in bindings}
-        )
+        template = _compile_tree(module, origin, function, self.slots)
+        filled = template
         for key, child in children:
-            fragment = fragment.fill(key, child.fragment)
-        if fragment.issues:
-            raise Unsupported("\n".join(map(str, fragment.issues)))
-        if fragment.holes:
-            raise Unsupported(f"unaccounted inputs at {origin}: {fragment.holes}")
-        return Assembly(template, bindings, tuple(children), fragment, reference)
+            filled = filled.fill(key, child.filled)
+        return _Open(
+            template, filled, tuple(children), flat, relative, function, origin
+        )
 
 
 def compile_bindings(snapshot: Snapshot, *, function: str | None = None) -> Assembly:
     """Consume a fresh Astichi binding snapshot, keeping each block open and bound."""
-    return _Assembly(snapshot).build(function)
+    layout = _Assembly(snapshot.template, snapshot.statements, snapshot.decisions)
+    layout.check(snapshot.tree)
+    return layout.build(function).bind(layout.decisions)

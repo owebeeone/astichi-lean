@@ -2,11 +2,29 @@
 
 18 December 2026
 
+## Composition observer
+
+The user paused the correction cycle to investigate reporting operations
+as Astichi performs them. The [isolated trial](CompositionObserverTrial.md)
+found that a late observer agrees with a wrong double substitution.
+An immediate observation gave Lean a concrete counterexample. The
+[implemented consumer](../src/astichi_lean/observer.py) now starts at
+identifier binding and follows the surviving block layout and hygiene
+decisions. The [results](../VALIDATION.md#composition-observer) cover
+27 programs and seven refusal cases on Python and native lower engines.
+The [observer gate](CompositionObserver.md) requires independent Code
+and State reviews of the same two commits. The Code review also covers
+the public API. The earlier findings carry forward for retracing.
+
 ## Function binding review
 
 The [DRAFT and regression contract](AstichiLeanFunctionBindings.md)
 covers the Astichi snapshot producer, class and function corrections and
-the Astichi Lean consumer. Independent review pending on the paired commits.
+the Astichi Lean consumer. [Code](AstichiLeanFunctionBindings-ReviewCode.md)
+and [State](AstichiLeanFunctionBindings-ReviewState.md) both reported
+**NO-GO**. [Remediation 1](AstichiLeanFunctionBindings-RemPlan-1.md)
+was paused for the observer work. Its proposed corrections are included
+in this review and still require independent closure.
 
 ## Binding snapshot follow-up
 

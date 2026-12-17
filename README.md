@@ -49,6 +49,44 @@ that splitting a conditional into two tests preserves the example's behaviour.
 
 ## Astichi integration
 
+### Observe a build from the first binding
+
+Start observation before a piece receives identifiers, including
+`compile(..., arg_names=...)`. The client needs an Astichi checkout with
+`observe`. Astichi Lean itself imports only the standard library and its
+own modules.
+
+```python
+from pathlib import Path
+import astichi
+from astichi_lean import CompositionObserver
+
+with astichi.observe(CompositionObserver(function="fn")) as run:
+    piece = astichi.compile("def fn(): return astichi_pass(x), astichi_pass(y)")
+    swapped = piece.bind_identifier(x="y", y="x")
+    plan = run.finish(swapped)
+
+Path("Swap.lean").write_text(plan.lean("swap"), encoding="utf-8")
+```
+
+Run `lean -DwarningAsError=true Swap.lean` to check the assembly equations.
+The [parity example](examples/composition.py) also supplies independent
+expected results. A generated file alone is a proof candidate.
+
+[CompositionObserver](src/astichi_lean/observer.py) records bound name
+terms by operation and input path. A forwarded occurrence must agree
+with its predecessor. At composition it fills surviving statement holes
+in placement order and leaves name arguments open. `open_fragment` exposes
+that intermediate model during the observation. Rename decisions must
+match the inputs, including their origin and lexical identity. The final
+comparison checks the replayed tree and translates the executable afresh.
+No final tree supplies a missing binding. Use a fresh observer per build.
+
+See the [coverage and limits](VALIDATION.md#composition-observer) for
+the supported operations and what Lean actually checks.
+
+### Inspect one materialization
+
 For a complete composition, request a binding snapshot **before** calling
 `materialize()`. This requires an Astichi checkout with `binding_snapshot`.
 Astichi Lean consumes the records through a structural interface and

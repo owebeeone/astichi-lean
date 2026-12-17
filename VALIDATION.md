@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 50 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 54 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -316,6 +316,86 @@ identity of equal integers unsupported.
 The expected group comes from the example. Changing the binding from one
 to zero causes the wrong-group witness to succeed when only zero is active.
 The example does not prove the upstream group assignment or real helper.
+
+## Composition observer
+
+The [live fixture](examples/composition.py) ran 27 programs on both
+lower engines across Python 3.12 through 3.15. The event digests and
+generated Lean modules were identical in all eight runs. Lean 4.37.0
+accepted 86 checks and Leanchecker replayed the module.
+
+| Checks | Count | What was compared |
+|---|---:|---|
+| Open application and executable correspondence | 54 | Two equations per program, quantified over the model's machine |
+| Evaluation in the basic machine | 24 | Independent return values, including private and shared writes |
+| Emission and recompilation | 6 | Bound and recompiled models for imports, passes, mixed pairs and suffixes |
+| Early binding | 1 | The term made during the direct pass swap equals the final assembled term |
+| Class body | 1 | The projected class stores the pair 22 then 11 |
+
+Each Python execution also checks an independent expected result. The
+attribute and nested-function examples rely on Python for their concrete
+values. The class example projects its body for Lean evaluation. These
+three still have the two assembly equations each.
+
+The fixture refuses seven cases before generating a successful result.
+They cover altered binding values, incomplete or unlinked rename evidence,
+an omitted placement, a duplicate binding batch, capture by a private
+writer and an unsupported context-manager target. A separate producer
+test reintroduces the old replay. An additional local fault test changed
+both `passes` and `passesActual` to read x then y. They still agreed with
+each other. Lean rejected four other equations, including agreement with
+the immediate term, and the concrete 22 then 11 result.
+
+The machine-independent equations compare representations in the Lean
+model. Python supplies the events, records their origins and checks
+structural consistency. The observer receives realized expressions,
+signatures and clauses. Only surviving statement blocks have separate
+placement evidence. Unrolling, explicit supplier wiring, missing binding
+history and unsupported identifier changes stop observation. The results
+do not establish a theorem about all Python executions or all future
+assemblies.
+
+The native runs loaded a freshly built Rust extension in an isolated
+copy. Native and Python use the same simultaneous resolver for swaps and
+chains, since sequential native overlays would lose one of the original
+names. Both use the common Python materializer. Parity covers the public
+engine selections and their shared code. It provides no independent
+validation of a Rust implementation of simultaneous substitution.
+The fixture checks that native identifier specialization actually ran
+when native mode was requested.
+
+With Astichi and its native extension available, run from this repo.
+The commands leave the Lean module and the two event summaries in a
+temporary directory.
+
+```sh
+out=$(mktemp -d)
+for engine in python native; do
+  ASTICHI_LOWER_ENGINE="$engine" python examples/composition.py \
+    > "$out/$engine.lean" 2> "$out/$engine.trace" || exit 1
+done
+cmp "$out/python.trace" "$out/native.trace" || exit 1
+cmp "$out/python.lean" "$out/native.lean" || exit 1
+cp "$out/python.lean" "$out/Observer.lean"
+(cd "$out" && lean -DwarningAsError=true -o Observer.olean Observer.lean && \
+  LEAN_PATH=. leanchecker -v Observer)
+```
+
+### Separate observations
+
+- **Local build mismatch.** The pre-existing native extension produced 16
+  failures even on the baseline, including native handoff and performance
+  counter tests. Rebuilding in isolation and copying the changed sources
+  there let the full dual-engine suite run. Refresh the local extension
+  before relying on its results. No installed binary was changed.
+- **Scope question for an undeclared pass.** In a host with only
+  `return astichi_pass(x)` bound to `renamed`, two insertions each writing
+  5 to a private slot called `renamed` left the first writer with that
+  spelling on both engines. An explicit host `astichi_import(x)` reserves
+  the external read in the tested `reused` case. The engines agree. Whether
+  a bare value-form pass should also reserve an external is a separate
+  language question. Specify that rule before treating this as a defect.
+  It does not block observing the choices or fixing repeated substitution.
 
 ## Binding snapshots
 

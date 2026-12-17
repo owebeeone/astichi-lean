@@ -626,7 +626,9 @@ def check_signatures(astichi, root):
         try:
             action()
         except ValueError as exc:
-            if "duplicate parameter" not in str(exc):
+            if "duplicate parameter" not in str(
+                exc
+            ) and "duplicate final parameter" not in str(exc):
                 raise
         else:
             raise AssertionError("accepted duplicate lambda parameter")

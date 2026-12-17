@@ -199,7 +199,16 @@ def compile_fragment(
         raise TypeError(
             "expected Python source or a standard statement or expression tree"
         )
-    lower = Lower.for_tree(origin, source)
+    return _compile_tree(source, origin, function)
+
+
+def _compile_tree(
+    source: ast.Module | ast.Expression,
+    origin: str,
+    function: str | None,
+    slots: dict[ast.Name | ast.arg, str] | None = None,
+) -> Fragment:
+    lower = Lower.for_tree(origin, source, slots)
     if function is not None:
         matches = (
             [

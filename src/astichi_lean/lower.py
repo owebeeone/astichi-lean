@@ -56,13 +56,26 @@ def transparent(n: ast.expr) -> bool:
 
 
 class Lower:
-    def __init__(self, origin: str, class_inputs: dict[str, ast.Expr]):
+    def __init__(
+        self,
+        origin: str,
+        class_inputs: dict[str, ast.Expr],
+        outside: set[ast.AST],
+        slots: dict[ast.Name | ast.arg, str],
+    ):
         self.origin = origin
         self.class_inputs = class_inputs
+        self.outside = outside
+        self.slots = slots
         self.vararg = None
 
     @classmethod
-    def for_tree(cls, origin: str, source: ast.AST) -> Lower:
+    def for_tree(
+        cls,
+        origin: str,
+        source: ast.AST,
+        slots: dict[ast.Name | ast.arg, str] | None = None,
+    ) -> Lower:
         # A class import may rename ordinary occurrences across the entire
         # piece, even outside the selected function. The binding snapshot
         # has the actual choices. Do not emit the original spelling here.
@@ -74,12 +87,45 @@ class Lower:
             if isinstance(stmt, ast.Expr)
             and (entry := boundary(stmt.value, "astichi_import"))
         }
-        return cls(origin, class_inputs)
+        # A direct definition import is substituted across the entire
+        # Astichi piece. A sibling's body projection has no way to supply
+        # that import. Retain this fact even when selecting just one body.
+        inside: dict[str, set[ast.AST]] = {}
+        for fn in ast.walk(source):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if fn.name in {"astichi_params", "astichi_elif"}:
+                continue
+            for stmt in fn.body:
+                if isinstance(stmt, ast.Expr) and (
+                    name := marker(stmt.value, "astichi_import")
+                ):
+                    inside.setdefault(name, set()).update(ast.walk(fn))
+        outside = set()
+        if inside:
+            for node in ast.walk(source):
+                if isinstance(node, (ast.Name, ast.arg)):
+                    name = node.id if isinstance(node, ast.Name) else node.arg
+                    if name in inside and node not in inside[name]:
+                        outside.add(node)
+        return cls(origin, class_inputs, outside, slots or {})
 
     def nested(self, name: str) -> Lower:
-        return type(self)(self.origin + "." + name, self.class_inputs)
+        return type(self)(
+            self.origin + "." + name, self.class_inputs, self.outside, self.slots
+        )
 
-    def local(self, name: str) -> str | ir.Node:
+    def local(self, node: ast.Name | ast.arg) -> str | ir.Node:
+        if node in self.slots:
+            slot = self.slots[node]
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                return ir.Port(ir.ImportedName(slot))
+            return ir.Port(ir.Identifier(slot))
+        name = node.id if isinstance(node, ast.Name) else node.arg
+        if node in self.outside:
+            return self.unknown(
+                node, f"sibling import {name!r} requires a binding snapshot"
+            )
         if name in self.class_inputs:
             return self.unknown(
                 self.class_inputs[name],
@@ -145,7 +191,7 @@ class Lower:
                 return declarations.imports(self, n)
             case ast.FunctionDef() | ast.ClassDef():
                 return declarations.declaration(self, n)
-            case ast.Delete(targets=[ast.Name(id=x)]):
+            case ast.Delete(targets=[ast.Name() as x]):
                 return ir.Delete(self.local(x))
             case ast.Try(
                 body=b,
@@ -202,7 +248,7 @@ class Lower:
                     return ir.Port(ir.BlockHole(h), self.block(b))
             case ast.Assign(targets=[lhs], value=v):
                 return ir.Assign(self.target(lhs), self.expr(v))
-            case ast.AugAssign(target=ast.Name(id=x), op=op, value=v) if isinstance(
+            case ast.AugAssign(target=ast.Name() as x, op=op, value=v) if isinstance(
                 op, (ast.Add, ast.Sub, ast.Mult)
             ):
                 return ir.Assign(
@@ -225,12 +271,12 @@ class Lower:
                 target=ast.Tuple(elts=names), iter=source, body=b, orelse=e
             ) if all(isinstance(x, ast.Name) for x in names):
                 return ir.UnpackLoop(
-                    tuple(self.local(x.id) for x in names),
+                    tuple(self.local(x) for x in names),
                     self.expr(source),
                     self.block(b),
                     self.block(e),
                 )
-            case ast.For(target=ast.Name(id=x), iter=source, body=b, orelse=e):
+            case ast.For(target=ast.Name() as x, iter=source, body=b, orelse=e):
                 return ir.Loop(
                     self.local(x), self.expr(source), self.block(b), self.block(e)
                 )
@@ -300,7 +346,7 @@ class Lower:
                     for x in targets
                 ):
                     return self.unknown(n, "unsupported comprehension target")
-                names = tuple(self.local(x.id) for x in targets)
+                names = tuple(self.local(x) for x in targets)
                 mapping = isinstance(n, ast.DictComp)
                 value = (
                     ir.Pair(self.expr(n.key), self.expr(n.value))
@@ -318,7 +364,7 @@ class Lower:
             case ast.Constant(value=v) if type(v) in (str, int, bool, type(None)):
                 return ir.Literal(v)
             case ast.Name(id=name):
-                return ir.Local(self.local(name))
+                return ir.Local(self.local(n))
             case ast.Attribute(value=obj, attr="_" | "astichi_v") if transparent(obj):
                 return self.expr(obj)
             case ast.Attribute(value=obj, attr=name):
@@ -338,7 +384,7 @@ class Lower:
                 if not isinstance(identifier(name), str):
                     return self.unknown(n, "parameterized comprehension target")
                 return ir.Collect(
-                    self.local(name),
+                    self.local(n.generators[0].target),
                     self.expr(source),
                     tuple(map(self.expr, checks)),
                     self.expr(elt),

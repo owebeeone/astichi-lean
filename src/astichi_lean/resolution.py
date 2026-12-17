@@ -356,7 +356,7 @@ class _Scope:
                 return "shadowed boundary name"
 
         # The first import shares its immediate parent's binding.
-        # Explicit passes bypass the lexical collision check.
+        # Passes that use an explicit definition import reserve its owner.
         owners = {}
         for access in (*facts.reads, *facts.writes):
             owner = access.owner[:-1] if access.supplier else access.owner

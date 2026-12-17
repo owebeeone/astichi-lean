@@ -85,7 +85,7 @@ def parameters(lower: Lower, args: ast.arguments) -> ir.Parameters:
             entries.append(
                 ir.Parameter(
                     kind,
-                    lower.local(a.arg),
+                    lower.local(a),
                     lower.expr(default) if default is not None else None,
                 )
             )

@@ -18,9 +18,11 @@ from .ir import (
     Unsupported,
 )
 from .lean import prelude
+from .observer import CompositionObserver
 from .projection import project
 
 __all__ = [
+    "CompositionObserver",
     "Assembly",
     "compile_bindings",
     "ArgumentsHole",
