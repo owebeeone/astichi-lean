@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
-from . import declarations, ir
+from . import binders, declarations, ir
 from .arguments import lane, validate_keywords
 from .tree import Address, descend, map_children, walk
 
@@ -162,6 +162,28 @@ class Site:
     parents: tuple[ir.Frame, ...] = ()
     here: Directives = ()
     checks: tuple[ir.ScopeFacts, ...] = ()
+    suite: binders.Suite | None = None
+
+    def projection(self, selected: tuple[ir.Node, ...]) -> Site:
+        if self.suite is None:
+            return self
+        omit = frozenset(map(id, selected))
+
+        def keep(checks, inserted):
+            return tuple(
+                (
+                    self.suite.project(omit, inserted=inserted)
+                    if f is self.suite.complete
+                    else f
+                )
+                for f in checks
+            )
+
+        return Site(
+            tuple(replace(f, checks=keep(f.checks, True)) for f in self.parents),
+            self.here,
+            keep(self.checks, False),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +240,7 @@ class _Scope:
             ordinary=names,
             late=names,
             ambient=inline and self.ambient,
-            site=Site(parents),
+            site=Site(parents, suite=self.site.suite),
         )
 
 
@@ -292,15 +314,28 @@ class _Resolver:
         )
 
     def check(
-        self, scope: _Scope, facts: ir.ScopeFacts, origin: str, path: tuple[str, ...]
+        self,
+        scope: _Scope,
+        facts: ir.ScopeFacts,
+        origin: str,
+        path: tuple[str, ...],
+        body: ir.Node | None = None,
     ) -> _Scope:
         # A projection can be bound *after* selection. Preserve these
         # constraints and replay them at the same shell, including binders
         # whose identifiers are still ports.
+        suite = scope.site.suite
+        if body is not None:
+            complete = binders.with_body(facts, body)
+            suite = binders.Suite(facts, body, complete)
+            facts = complete
         names = {spelling(n) for n in facts.names}
+        # An insertion keeps its own spelling. Only the effective name
+        # of the host import can collide with a contributed binding.
+        effective = names | {spelling(n) for n in facts.contributed}
         if any(
             d.shell
-            and (d.source in names or spelling(scope.visible[d.source]) in names)
+            and (d.source in names or spelling(scope.visible[d.source]) in effective)
             for d in scope.site.here
             if isinstance(d, ir.ImportName)
         ):
@@ -316,7 +351,8 @@ class _Resolver:
                 )
             )
         return replace(
-            scope, site=replace(scope.site, checks=(*scope.site.checks, facts))
+            scope,
+            site=replace(scope.site, checks=(*scope.site.checks, facts), suite=suite),
         )
 
     def visit(
@@ -342,7 +378,9 @@ class _Resolver:
                 frames.append(visit(frame, (*at, i)))
                 scope = self.declare(scope, frame.declarations, origin, path)
                 for facts in frame.checks:
-                    scope = self.check(scope, facts, origin, path)
+                    scope = self.check(
+                        scope, facts, origin, path, node.body if facts.scan else None
+                    )
             inline = not isinstance(node.body, (ir.Block, ir.Clause, ir.Parameters))
             scope = self.declare(
                 scope.enter(inline), directives(node.body), origin, path
@@ -350,7 +388,9 @@ class _Resolver:
             inherited = []
             for index, facts in enumerate(node.inherited, len(frames) + 1):
                 inherited.append(visit(facts, (*at, index)))
-                scope = self.check(scope, facts, origin, path)
+                scope = self.check(
+                    scope, facts, origin, path, node.body if facts.scan else None
+                )
             return replace(
                 node,
                 body=visit(node.body, (*at, 0)),
@@ -374,9 +414,18 @@ class _Resolver:
             isinstance(node, (ir.Block, ir.Function, ir.Class, ir.Lambda))
             and node.scope
         ):
-            # Parameters contributed by a separate part have their own
-            # boundary. Only this definition's binders shadow its imports.
-            scope = self.check(scope, node.scope, origin, path)
+            facts = node.scope
+            if isinstance(node, (ir.Function, ir.Lambda)):
+                supplied = tuple(
+                    p.name
+                    for slot in node.parameters.entries
+                    if isinstance(slot, ir.Port)
+                    for part in slot.inserted
+                    for p in declarations._entries(part.body)
+                )
+                facts = replace(facts, contributed=supplied)
+            body = node if isinstance(node, ir.Block) else node.body
+            scope = self.check(scope, facts, origin, path, body)
         if isinstance(node, (ir.Function, ir.Class)):
             # Signature, bases, decorators and body use one insertion site.
             scope = self.declare(scope, directives(node.body), origin, path)

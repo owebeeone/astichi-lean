@@ -284,8 +284,8 @@ def term(n: ir.Node) -> str:
         case ir.NameCase(key, spelling, yes, no):
             return f"(if {name_term(key)} = {name_term(spelling)} then {term(yes)} else {term(no)})"
         case ir.OpaqueSort(call):
-            args = term(call.arguments)
-            return f'(if (({args} : Arguments S).keywords.any (fun p => p.1 == "key")) then unknown "opaque sort key" else {term(call)})'
+            keywords = argument_list(call.arguments, keywords=True)
+            return f'(if (({keywords} : List (String × Expr S)).any (fun p => p.1 == "key")) then unknown "opaque sort key" else {term(call)})'
         case ir.Sorted(rows, ir.Port() as attribute):
             value = sort_term(rows, "attr")
             return f'(match {port_value(attribute)} with | .text attr => {value} | _ => unknown "sort attribute")'

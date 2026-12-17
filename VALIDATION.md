@@ -230,6 +230,12 @@ static emission when supplied to a known sort. Projection and symbolic
 parameter collision controls run in both orders. The offline wheel
 passed 36 tests on each supported Python version.
 
+The [second remediation](dev-docs/AstichiLeanNamePhase-RemPlan-2.md)
+checks live parameter and statement bindings and discarded fallback
+inputs. The forwarding checks compare symbolic and literal callees with
+empty keyword payloads in both orders. The scope fixture now has 465
+examples. All 38 wheel tests passed on each supported Python version.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model

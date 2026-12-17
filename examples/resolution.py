@@ -729,3 +729,29 @@ def check_sort_bindings(astichi, defs, equations, equal):
                 raise
         else:
             raise AssertionError("accepted opaque sort specialization")
+
+    for label, callee, binding in (
+        ("spreadSort", "sorted", {}),
+        ("spreadRename", "f__astichi_arg__", {"f": "sorted"}),
+        ("spreadOther", "f__astichi_arg__", {"f": "g"}),
+    ):
+        source = astichi.compile(
+            f"def test(*args): return {callee}(*args, **astichi_hole(a))"
+        )
+        host = compile_piece(source.tree)
+        result = executable(
+            source.bind_identifier(**binding) if binding else source, empty
+        )
+        defs.extend(
+            [host.definition(label + "Host"), result.definition(label + "Tree")]
+        )
+        args = f' "{binding["f"]}"' if binding else ""
+        equal(f"{label}Host m{args} []", label + "Tree m")
+        for i, model in enumerate(
+            (
+                host.fill("a", compile_piece(empty.tree)).bind_identifier(**binding),
+                host.bind_identifier(**binding).fill("a", compile_piece(empty.tree)),
+            )
+        ):
+            defs.append(model.definition(label + str(i)))
+            equal(label + str(i) + " m", label + "Tree m")

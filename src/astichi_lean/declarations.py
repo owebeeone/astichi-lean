@@ -11,54 +11,20 @@ if TYPE_CHECKING:
     from .lower import Lower
 
 
-class LocalNames(ast.NodeVisitor):
-    """Bindings belonging to this definition, excluding child scopes."""
-
-    def __init__(self):
-        self.names = set()
-
-    def visit_Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.Del)):
-            self.names.add(node.id)
-
-    def visit_arg(self, node):
-        self.names.add(node.arg)
-
-    def visit_alias(self, node):
-        self.names.add(node.asname or node.name.split(".")[0])
-
-    def visit_ExceptHandler(self, node):
-        if node.name:
-            self.names.add(node.name)
-        self.generic_visit(node)
-
-    def visit_FunctionDef(self, node):
-        self.names.add(node.name)
-
-    visit_ClassDef = visit_FunctionDef
-
-    def visit_Lambda(self, node):
-        pass
-
-    visit_DictComp = visit_ListComp = visit_GeneratorExp = visit_SetComp = visit_Lambda
-
-
 def scope_facts(node: ast.FunctionDef | ast.ClassDef | ast.Lambda) -> ir.ScopeFacts:
-    """Record the source binding sites without deciding their visibility."""
-    from .lower import boundary, identifier
+    """Keep signature facts. Statement bindings depend on the live body."""
+    from .lower import identifier
 
-    bound = LocalNames()
+    args = []
     if not isinstance(node, ast.ClassDef):
-        bound.visit(node.args)
-    if not isinstance(node, ast.Lambda):
-        for line in node.body:
-            bound.visit(line)
-            if isinstance(line, ast.Expr) and (
-                entry := boundary(line.value, "astichi_import")
-            ):
-                bound.names.add(entry[0])
+        a = node.args
+        args = [*a.posonlyargs, *a.args, a.vararg, *a.kwonlyargs, a.kwarg]
     return ir.ScopeFacts(
-        tuple(identifier(n) for n in sorted(bound.names)),
+        tuple(
+            identifier(p.arg)
+            for p in args
+            if p and not p.arg.endswith("__astichi_param_hole__")
+        ),
         getattr(node, "lineno", 1),
         getattr(node, "col_offset", 0) + 1,
         (

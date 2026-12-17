@@ -120,6 +120,49 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
             renamed.bind_identifier(f="x").definition()
 
+    def test_live_declaration_binders(self):
+        def select(piece):
+            return project(piece, piece.root.body.statements[-1].body)
+
+        for declaration, insert in [
+            (
+                "def fn(a__astichi_param_hole__): return x",
+                "def astichi_params(renamed): pass",
+            ),
+            ("def fn():\n astichi_hole(a)\n return x", "renamed=5"),
+        ]:
+            host = compile_piece("astichi_import(x)\n" + declaration)
+            partial = host.fill("a", insert)
+            bound = host.bind_identifier(x="renamed")
+            cases = [
+                partial.bind_identifier(x="renamed"),
+                bound.fill("a", insert),
+                select(partial).bind_identifier(x="renamed"),
+            ]
+            if "param_hole" not in declaration:
+                cases.append(select(bound).fill("a", insert))
+            for result in cases:
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    result.definition()
+            for result in cases[:2]:
+                with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                    select(result).definition()
+            select(partial.bind_identifier(x="other")).definition()
+
+    def test_discarded_fallback_binders(self):
+        piece = compile_piece(
+            "def fn():\n with astichi_hole(a) as astichi_fallback: p__astichi_arg__=5"
+        )
+
+        def select(part):
+            return project(part, part.root.body.statements[0].body)
+
+        replaced = piece.fill("a", "pass")
+        for case in (replaced, select(replaced), select(piece).fill("a", "pass")):
+            self.assertTrue(case.closed)
+            self.assertNotIn("port_p", case.definition())
+        self.assertEqual([h.name for h in piece.fallback("a").holes], ["p"])
+
     def test_symbolic_shadowing(self):
         for rows in ("[]", "[value]"):
             piece = compile_piece(

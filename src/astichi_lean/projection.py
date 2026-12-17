@@ -23,7 +23,11 @@ def project(
     if start is not None or stop is not None:
         if not isinstance(node, ir.Block):
             raise ValueError("only a statement block can be sliced")
-        node = replace(node, statements=node.statements[start:stop])
+        selected = node.statements[start:stop]
+        site = site.projection(selected)
+        node = replace(node, statements=selected)
+    else:
+        site = site.projection((node,))
     if site.here:
         if isinstance(node, ir.Loop):
             node = ir.Block((node,))

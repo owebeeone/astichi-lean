@@ -226,6 +226,11 @@ class ScopeFacts(Node):
     line: int
     column: int
     captures: tuple[str, ...] = ()
+    contributed: tuple[str | Node, ...] = ()
+    # A projected suite can still receive new statements. Recheck those
+    # in its owning definition, with that definition's import boundary.
+    scan: bool = False
+    inserted: bool = False
 
 
 @dataclass(frozen=True, slots=True)

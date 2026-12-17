@@ -182,6 +182,9 @@ supplied names must agree. Apply independent terms only to valid
 bindings. Check the same names with `bind_identifier` before relying on
 an application. A caller passing raw strings to Lean can otherwise bypass
 the assembly's checks for shadowing or duplicate parameters.
+Those checks use live contributions. A parameter or assignment inserted
+into a function can shadow the effective name of an import. A replaced
+fallback no longer contributes a local binding or identifier demand.
 
 An Astichi composable can already contain a marker such as
 `astichi_pass(x, bound=True)` after calling Astichi's
