@@ -4,6 +4,19 @@
 
 ## Composition observer
 
+**NO-GO** at Astichi `f7f0661ee5bc675a4b41734c3326ba7c4c7109db`
+and Astichi Lean `7c73073a9ca32f66953e16926f7d88276748e5ab`.
+[Code and Surface](CompositionObserver-ReviewCode.md) and
+[State](CompositionObserver-ReviewState.md) independently found two
+architectural problems. Parent bindings can collapse into one map entry,
+and the producer can infer or lose occurrence links. Both reviewers
+closed the exact earlier examples. New cases failed in the first review
+of this object, including incorrect runtime results accepted by Lean.
+The [decision and reproductions](CompositionObserver-Decision.md)
+explain why. Eight P0 and four P2 dispositions are open after combining
+duplicates. One P3 diagnostic remains. The [proposed correction](CompositionObserver-RemPlan-1.md)
+has not been applied. No remediation rounds have run on the observer.
+
 The user paused the correction cycle to investigate reporting operations
 as Astichi performs them. The [isolated trial](CompositionObserverTrial.md)
 found that a late observer agrees with a wrong double substitution.
@@ -12,9 +25,8 @@ An immediate observation gave Lean a concrete counterexample. The
 identifier binding and follows the surviving block layout and hygiene
 decisions. The [results](../VALIDATION.md#composition-observer) cover
 27 programs and seven refusal cases on Python and native lower engines.
-The [observer gate](CompositionObserver.md) requires independent Code
-and State reviews of the same two commits. The Code review also covers
-the public API. The earlier findings carry forward for retracing.
+The [observer gate](CompositionObserver.md) covers both commits, the
+public API and the previous counterexamples.
 
 ## Function binding review
 
@@ -23,8 +35,9 @@ covers the Astichi snapshot producer, class and function corrections and
 the Astichi Lean consumer. [Code](AstichiLeanFunctionBindings-ReviewCode.md)
 and [State](AstichiLeanFunctionBindings-ReviewState.md) both reported
 **NO-GO**. [Remediation 1](AstichiLeanFunctionBindings-RemPlan-1.md)
-was paused for the observer work. Its proposed corrections are included
-in this review and still require independent closure.
+was paused for the observer work. The new reviewers retraced all eleven
+earlier findings. See the closure tables in their reports for the cases
+that passed and the newly discovered variants.
 
 ## Binding snapshot follow-up
 

@@ -319,6 +319,11 @@ The example does not prove the upstream group assignment or real helper.
 
 ## Composition observer
 
+**Review status — NO-GO.** The [independent review and further probes](dev-docs/CompositionObserver-Decision.md)
+found additional failing cases for these same revisions. The passing
+results below apply to the listed fixture. They cannot establish parity
+for other compositions.
+
 The [live fixture](examples/composition.py) ran 27 programs on both
 lower engines across Python 3.12 through 3.15. The event digests and
 generated Lean modules were identical in all eight runs. Lean 4.37.0
@@ -388,14 +393,14 @@ cp "$out/python.lean" "$out/Observer.lean"
   counter tests. Rebuilding in isolation and copying the changed sources
   there let the full dual-engine suite run. Refresh the local extension
   before relying on its results. No installed binary was changed.
-- **Scope question for an undeclared pass.** In a host with only
+- **Private capture of a bound pass.** In a host with only
   `return astichi_pass(x)` bound to `renamed`, two insertions each writing
   5 to a private slot called `renamed` left the first writer with that
   spelling on both engines. An explicit host `astichi_import(x)` reserves
-  the external read in the tested `reused` case. The engines agree. Whether
-  a bare value-form pass should also reserve an external is a separate
-  language question. Specify that rule before treating this as a defect.
-  It does not block observing the choices or fixing repeated substitution.
+  the external read in the tested `reused` case. The engines agree, but
+  the Astichi observer requirements explicitly protect pass-only reads
+  from competing private writes. This is a [blocking finding](dev-docs/CompositionObserver-ReviewCode.md)
+  under P0-4.
 
 ## Binding snapshots
 
