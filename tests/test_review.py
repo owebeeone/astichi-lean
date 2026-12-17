@@ -45,6 +45,14 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
                 result.definition()
 
+    def test_reserved_sort_keyword(self):
+        target = compile_piece("return sorted(astichi_hole(body),key=lambda v:v.rank)")
+        with self.assertRaisesRegex(ValueError, "duplicate keyword"):
+            target.fill("body", "astichi_funcargs(xs,key=3)")
+        pending = target.fill("body", "astichi_funcargs(xs,opt__astichi_arg__=3)")
+        with self.assertRaisesRegex(ValueError, "duplicate keyword"):
+            pending.bind_identifier(opt="key")
+
     def test_guard_growth(self):
         code = (
             "".join(" " * i + "if x or y:\n" for i in range(14)) + " " * 14 + "return 1"
@@ -87,6 +95,8 @@ class ReviewTests(unittest.TestCase):
                 target.fill("body", child).definition(f"filled{n}"),
             ]
         for name, code in {
+            "directSort": "def f(*xs): return sorted(vals,key=lambda v:v.rank)",
+            "forwardSort": "def f(*xs): return sorted(*xs,key=lambda v:v.rank)",
             "unusedBoundary": "astichi_import(x,outer_bind=True)\npass",
             "openCheck": "if astichi_hole(body): return 7\nreturn 8",
             "asValue": "return not (x or False)",
@@ -118,6 +128,21 @@ class ReviewTests(unittest.TestCase):
             if name == "nested":
                 f = f.bind_identifier(x="renamed")
             model.append(f.definition(name))
+        root = compile_piece("astichi_import(x)\nastichi_hole(n)")
+        mid = compile_piece("return astichi_hole(b)+1")
+        child = compile_piece(
+            ast.parse("astichi_pass(x,outer_bind=True)+1", mode="eval")
+        )
+        model.append(
+            root.fill("n", mid.fill("b", child))
+            .bind_identifier(x="renamed")
+            .definition("through")
+        )
+        model.append(
+            root.fill("n", "return [astichi_pass(x,outer_bind=True) for x in [1,2]]")
+            .bind_identifier(x="other")
+            .definition("outsideRow")
+        )
         model.append("""
 open AstichiLean
 example {S : Type} (m : Machine S) : rows m (fun row => elem0.operand row "x") = filled0 m := rfl
@@ -132,6 +157,23 @@ def observe : Machine Locals := { basic with
     | _ => unknown "function" s
   mapping := fun pairs => pureE (.items (pairs.map Prod.fst)) }
 def env : Locals := fun k => some (.int (if k = "renamed" then 22 else 11))
+example : (through basic env).1 = .error (.returned (.int 24)) := rfl
+example : (outsideRow basic (fun _ => some (.int 7))).1 =
+    .error (.returned (.items [.int 7,.int 7])) := rfl
+def forwarding : Machine Locals := {observe with rank := fun v _ => match v with
+    | .int n => pureE n
+    | _ => unknown "rank"}
+def argsEnv (args : List Value) : Locals := fun k =>
+  if k = "vals" then args.head? else some (.tuple args)
+example (rows : List Value) :
+    forwardSort forwarding (argsEnv [.items rows]) =
+    directSort forwarding (argsEnv [.items rows]) := rfl
+#guard match (forwardSort forwarding (argsEnv [.items [.int 2,.int 1]])).2 "f" with
+  | some (.items [.int 1,.int 2]) => true
+  | _ => false
+example : (forwardSort forwarding (argsEnv [])).1 = .error (.unsupported "function") := rfl
+example : (forwardSort forwarding (argsEnv [.items [],.items []])).1 =
+    .error (.unsupported "function") := rfl
 example : (nested observe env).2 "fn" = some (.int 22) := rfl
 example : (nested observe env).1 = .error (.returned (.int 22)) := rfl
 example : (unpacked observe env).1 = .error (.returned (.items [.int 1])) := rfl

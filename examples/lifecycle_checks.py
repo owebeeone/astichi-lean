@@ -164,6 +164,25 @@ def mutations(directory: Path, tree, bindings):
             "cycle_found = True\n            if cycle_found: [].index(field_id)",
         ),
     ]
+    # Machine operations outside their true scope must fail closed.
+    changes.extend(
+        [
+            ("names = ' -> '.join((by_id[item].field_name for item in cycle))", "pass"),
+            (
+                "visiting.add(field_id)",
+                "field_order[item]\n        visiting.add(field_id)",
+            ),
+        ]
+    )
+    for operation in (
+        "field_order[item]",
+        "path[None]",
+        "path[::0]",
+        "' -> '.join(visited.add(field_id) or '' for item in path)",
+    ):
+        changes.append(
+            ("visiting.add(field_id)", f"visiting.add(field_id)\n        {operation}")
+        )
     for before, after in changes:
         if src.count(before) != 1:
             raise ValueError(f"ambiguous fixture change {before}")

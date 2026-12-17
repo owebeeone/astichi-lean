@@ -268,6 +268,12 @@ def term(n: ir.Node) -> str:
             return f"(Arguments.mk {pos} {kw})"
         case ir.Keyword(k, v):
             return f"({name_term(k)}, {term(v)})"
+        case ir.Sorted(ir.Arguments() as args, key) if any(
+            isinstance(v, ir.Spread) for v in args.positional
+        ):
+            parts = expanded(tuple(lane(args, keywords=False)))
+            kw = argument_list(args, keywords=True)
+            return f"(bindE {parts} (fun vs => sortArguments _m (Arguments.mk (vs.map pureE) {kw}) {quote(key)}))"
         case ir.Sorted(ir.Arguments() as args, key):
             return f"(sortArguments _m {term(args)} {quote(key)})"
         case ir.Sorted(x, key):
@@ -319,12 +325,19 @@ def definition(fragment: Fragment, name: str) -> str:
         raise ir.Unsupported("\n".join(map(str, fragment.issues)))
     scoped = row_holes(fragment)
 
-    def contextual(node):
+    def contextual(node, nested=False):
+        # Keep outer references symbolic while a fragment can still be
+        # inserted into another scope. Default to the source spelling
+        # only at the point of emission of the assembled term.
+        if nested and isinstance(node, ir.OuterName):
+            return ir.BoundName(node.name)
+        if isinstance(node, ir.Part) and node is not fragment.root:
+            nested = True
         if isinstance(node, ir.Port) and node.hole in scoped:
             return RowPort(node.hole, node.fallback, node.inserted)
-        return map_children(node, contextual)
+        return map_children(node, lambda child: contextual(child, nested))
 
-    root = contextual(fragment.root) if scoped else fragment.root
+    root = contextual(fragment.root)
     args = []
     for node, _ in walk(root):
         if isinstance(node, ir.OuterName):

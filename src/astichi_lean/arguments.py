@@ -23,9 +23,9 @@ def lane(args: ir.Arguments, *, keywords: bool) -> Iterator[ir.Node]:
             yield from lane(part.body, keywords=keywords)
 
 
-def validate_keywords(args: ir.Arguments) -> None:
+def validate_keywords(args: ir.Arguments, *, reserved: tuple[str, ...] = ()) -> None:
     """Catch collisions after each insertion or identifier substitution."""
-    seen: set[str | ir.Hole] = set()
+    seen: set[str | ir.Hole] = set(reserved)
     for entry in lane(args, keywords=True):
         if not isinstance(entry, ir.Keyword):
             continue

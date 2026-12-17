@@ -51,14 +51,13 @@ def row_names(row: ir.Collect | ir.Comprehension):
     return (row.name,) if isinstance(row, ir.Collect) else row.names
 
 
-def in_scope(part: ir.Part, owner: ir.Node | None) -> ir.Part:
-    """Share explicit boundary bindings at this insertion site only."""
+def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
     if isinstance(owner, ir.Block):
         declarations = owner.statements
     elif isinstance(owner, ir.Arguments):
         declarations = owner.imports
     else:
-        return part
+        return {}
     supplies = {}
     for declaration in declarations:
         if isinstance(declaration, ir.ExportName):
@@ -69,54 +68,75 @@ def in_scope(part: ir.Part, owner: ir.Node | None) -> ir.Part:
                 ir.BoundName(ref) if isinstance(ref, str) else ref
             )
 
-    def link(node: ir.Node, names=supplies) -> ir.Node:
-        if isinstance(node, (ir.Collect, ir.Comprehension)):
-            local = names | {key: ir.BoundName(key) for key in row_names(node)}
-            return replace(
-                node,
-                source=link(node.source, names),
-                filters=tuple(link(t, local) for t in node.filters),
-                value=link(node.value, local),
-            )
+    return supplies
+
+
+def in_scope(
+    part: ir.Part, owner: ir.Node | None, outer: dict[str, ir.Node]
+) -> ir.Part:
+    """Explicit outer reads see ancestors. Imports still need a direct supplier."""
+    supplies = supplies_of(owner)
+    visible = outer | supplies
+
+    def link(node: ir.Node) -> ir.Node:
+        # An explicit outer read in the contribution belongs to its enclosing
+        # insertion site, even inside the contribution's own comprehension.
         if isinstance(node, ir.Part):
             # A nested insertion has its own boundary.
             return node
         if isinstance(node, ir.OuterName):
-            return names.get(node.name, ir.BoundName(node.name))
+            return visible.get(node.name, node)
         if isinstance(node, ir.Port) and isinstance(node.hole, ir.ImportedName):
-            return names.get(node.hole.name, node)
-        return map_children(node, lambda child: link(child, names))
+            return supplies.get(node.hole.name, node)
+        return map_children(node, link)
 
     body = link(part.body)
 
     def relink(node: ir.Node) -> ir.Node:
         if isinstance(node, ir.Part):
-            return in_scope(node, body)
+            return in_scope(node, body, visible)
         return map_children(node, relink)
 
     return replace(part, body=relink(body))
 
 
+def enclosing_scope(owner: ir.Node | None, body: ir.Node) -> ir.Node:
+    """Intermediate insertions inherit visible supplies, with local precedence."""
+    if not isinstance(owner, (ir.Block, ir.Arguments)) or owner is body:
+        return body
+    inherited = owner.statements if isinstance(owner, ir.Block) else owner.imports
+    local = (
+        body.statements
+        if isinstance(body, ir.Block)
+        else body.imports if isinstance(body, ir.Arguments) else ()
+    )
+    return ir.Block((*inherited, *local))
+
+
 def transform(
-    node: ir.Node, name: str, part: ir.Part | None, owner: ir.Node | None = None
+    node: ir.Node,
+    name: str,
+    part: ir.Part | None,
+    owner: ir.Node | None = None,
+    outer: dict[str, ir.Node] | None = None,
 ) -> ir.Node:
+    if outer is None:
+        outer = {}
     if isinstance(node, ir.Part):
+        outer = outer | supplies_of(owner)
         owner = node.body
     elif isinstance(node, ir.Block) and any(
         isinstance(s, (ir.ExportName, ir.ImportName)) for s in node.statements
     ):
-        if isinstance(owner, ir.Block) and owner is not node:
-            owner = ir.Block(owner.statements + node.statements)
-        else:
-            owner = node
+        owner = enclosing_scope(owner, node)
     if isinstance(node, (ir.Collect, ir.Comprehension)):
         inherited = owner.statements if isinstance(owner, ir.Block) else ()
         row = ir.Block((*inherited, *(ir.ExportName(k) for k in row_names(node))))
         return replace(
             node,
-            source=transform(node.source, name, part, owner),
-            filters=tuple(transform(t, name, part, row) for t in node.filters),
-            value=transform(node.value, name, part, row),
+            source=transform(node.source, name, part, owner, outer),
+            filters=tuple(transform(t, name, part, row, outer) for t in node.filters),
+            value=transform(node.value, name, part, row, outer),
         )
     if isinstance(node, ir.Port) and node.hole.name == name:
         if part is None:
@@ -124,12 +144,12 @@ def transform(
                 raise ValueError(f"{name} has no available fallback")
             return node.fallback
         if not isinstance(node.hole, (ir.Identifier, ir.External)):
-            part = in_scope(part, owner)
+            part = in_scope(part, owner, outer)
         if not isinstance(node.hole, ir.VARIADIC):
             return replace(part, via=name)
         items = sorted((*node.inserted, part), key=lambda c: c.order)
         return ir.Port(node.hole, inserted=tuple(items))
-    return map_children(node, lambda child: transform(child, name, part, owner))
+    return map_children(node, lambda child: transform(child, name, part, owner, outer))
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +162,8 @@ class Fragment:
         for node, _ in walk(self.root):
             if isinstance(node, ir.Arguments):
                 validate_keywords(node)
+            if isinstance(node, ir.Sorted) and isinstance(node.rows, ir.Arguments):
+                validate_keywords(node.rows, reserved=("key",))
             if isinstance(node, ir.Parameters):
                 declarations.validate_signature(node)
             if isinstance(node, ir.Port):

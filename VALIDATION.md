@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 27 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 28 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -66,16 +66,20 @@ records and compared its result with the generated Lean traversal on all
 It used forward and reverse ordering for each graph. All 1,062 runs agreed
 on the exact order or first cycle witness.
 
-Twenty-six isolated source mutations failed during the proof. They altered
+Thirty-two isolated source mutations failed during the proof. They altered
 the two record sort keys, two membership guards, publication order,
 recursive argument, stack cleanup, cycle flag, finished-set update,
 initialization, root visit, diagnostic counter or publication gate.
-Thirteen controls came from review. They include reading a root in place of a
+Nineteen controls came from review. They include reading a root in place of a
 neighbor, passing the record instead of its key, using a string in place of
 an ID, losing the recursive path or its lookup, skipping the cycle check,
 raising after setting the flag and breaking counter setup or capture.
 The second review added two attempts to access the root collection from
 the callback and one read of the flag immediately after setting it.
+The last six cover a missing diagnostic local, two out-of-scope key reads,
+a null subscript, a zero slice step and a mutating generator in the search.
+The client only abstracts rendering over its diagnostic witness. It still
+trusts that rendering is pure and that the diagnostic write succeeds.
 Each changed program still translated. A failed proof indicates a broken
 argument and does not itself establish a counterexample.
 

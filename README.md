@@ -161,7 +161,10 @@ reference automatically, using its source name if no rename is supplied.
 A computation in a comprehension filter or result takes the current
 machine. The hole in `[astichi_hole(element) for x in xs]` has type
 `Machine S → Operand S`. Use `fun row => checkX.operand row "x"` to read
-the row's local `x`. That local takes precedence over an enclosing import.
+the row's local `x`. That local takes precedence over an enclosing import when inserting into
+the row. A comprehension authored inside the inserted fragment can itself
+request an explicit outer reference. The enclosing name then passes through
+that fragment's row and through intermediate insertions.
 The same extra machine argument applies to call arguments and element
 lists used there. Identifier and external value parameters stay constant.
 See the [scope comparisons](examples/scope.py) for working applications.

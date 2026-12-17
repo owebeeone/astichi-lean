@@ -100,6 +100,42 @@ def scope_module():
         'example {S : Type} (m : Machine S) : openName m "other" (readName m "other") = closedName m := rfl'
     )
 
+    owned = astichi.compile("return [astichi_pass(x,outer_bind=True) for x in [1,2]]")
+    body = fragment(owned.tree)
+    actual = emitted(imported, owned, x="other")
+    compare("importEarly", named.bind_identifier(x="other").fill("body", body), actual)
+    compare("importLate", named.fill("body", body).bind_identifier(x="other"), actual)
+    defs.append(body.definition("outerRows"))
+    equations.append(
+        'example {S : Type} (m : Machine S) : openName m "other" (outerRows m "other") = importLate m := rfl'
+    )
+
+    mid = astichi.compile("return astichi_hole(b)+1")
+    leaf = astichi.compile("astichi_pass(x,outer_bind=True)+1")
+    builder = astichi.build()
+    builder.add.Root(imported.bind_identifier(x="renamed"))
+    builder.add.Mid(mid)
+    builder.add.Leaf(leaf)
+    builder.Root.body.add.Mid()
+    builder.Mid.b.add.Leaf()
+    actual = fragment(builder.build().to_executable_ast())
+    middle = fragment(mid.tree)
+    inner = fragment(leaf.tree.body[0].value)
+    compare(
+        "nestedEarly",
+        named.bind_identifier(x="renamed").fill("body", middle).fill("b", inner),
+        actual,
+    )
+    compare(
+        "nestedLate",
+        named.fill("body", middle.fill("b", inner)).bind_identifier(x="renamed"),
+        actual,
+    )
+    defs.append(middle.definition("middle"))
+    equations.append(
+        'example {S : Type} (m : Machine S) : openName m "renamed" (middle m (rowValue1.operand m "renamed")) = nestedLate m := rfl'
+    )
+
     keyed = astichi.compile("return sorted(astichi_hole(body),key=lambda v:v.rank)")
     values = astichi.compile("astichi_funcargs(xs)")
     call, args = fragment(keyed.tree), fragment(values.tree)

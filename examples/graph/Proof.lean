@@ -17,8 +17,11 @@ structure Frame where
   row : Option (String × Nat) := none
   reported : Bool := false
   halted : Option Nat := none
+  inKey : Bool := false
+  hasWitness : Bool := false
+  hasNames : Bool := false
 
-def frame (active done : List Nat) : Frame := ⟨active,done,done,none,false,none⟩
+def frame (active done : List Nat) : Frame := { active, seen := done, output := done }
 abbrev Result := Except Exit Unit × Frame
 
 def abort : Option Nat → Exit
@@ -66,15 +69,22 @@ def lookup (roots : Option (List Nat)) (ancestors : List Nat) (x : Nat) (key : S
     | none => unknown "root list unavailable in callback"
   | Role.errorFlag => fun s => (.ok (.bool s.halted.isSome),s)
   | Role.trail => pureE (.items (path ancestors x))
-  | Role.witness | Role.message | Role.owner | Role.record | Role.seen | Role.stack
+  | Role.indexArg => fun s =>
+    if s.inKey then (.ok (.binding key),s) else unknown "outside sort key" s
+  | Role.witness => fun s =>
+    if s.hasWitness then (.ok (.symbol "witness"),s) else unknown "missing witness" s
+  | Role.message => fun s =>
+    if s.hasNames then (.ok (.text ""),s) else unknown "missing names" s
+  | Role.owner | Role.record | Role.seen | Role.stack
   | Role.edges | Role.result | Role.visit | "sorted" | Role.diagnostic
-  | Role.order | Role.indexArg => pureE (.binding key)
+  | Role.order => pureE (.binding key)
   | _ => unknown "unbound"
 
 def store (x : Nat) : String → Value → Block Frame
   | Role.rootRow, .obj y => fun s => (.ok (),{s with row := some (Role.rootRow,y)})
   | Role.cursor, .obj y => fun s => (.ok (),{s with row := some (Role.cursor,y)})
-  | Role.witness, _ | Role.message, _ => AstichiLean.skip
+  | Role.witness, .symbol "witness" => fun s => (.ok (), {s with hasWitness := true})
+  | Role.message, .text _ => fun s => (.ok (), {s with hasNames := true})
   | Role.errorFlag, .bool true => fun s =>
     if s.reported then (.ok (), {s with halted := some x})
     else unknown "missing diagnostic" s
@@ -106,8 +116,8 @@ def invoke (next : Rec) (x : Nat) : Value → List Value → Expr Frame
   | .binding Role.diagnostic, [.symbol "record", .text "cycle", .text _] =>
     fun s => (.ok .nil,{s with reported := true})
   | .tuple [.symbol "position", .items p], [.symbol "here"] =>
-    if x ∈ (ids p).getD [] then pureE .nil else unknown "absent vertex"
-  | .symbol "join", [_] => pureE (.text "")
+    if x ∈ (ids p).getD [] then pureE (.symbol "offset") else unknown "absent vertex"
+  | .symbol "join", [.symbol "rendering"] => pureE (.text "")
   | _, _ => unknown "call"
 
 def machine (next : Rec) (g : Graph) (roots : Option (List Nat)) (x : Nat) (ancestors : List Nat)
@@ -125,13 +135,13 @@ def machine (next : Rec) (g : Graph) (roots : Option (List Nat)) (x : Nat) (ance
   invoke := invoke next x
   index := fun v k => match v,k with
     | .binding Role.record, .symbol "here" => pureE (.symbol "record")
-    | .items _, .nil => pureE .nil
+    | .items _, .symbol "suffix" => pureE (.symbol "witness")
     | .binding Role.order, .binding Role.indexArg => pureE (.symbol "rank")
     | _, _ => unknown "index"
   closure := fun name params captures body =>
     match name,params,captures with
     | "<lambda>", [⟨"positional",Role.indexArg,none⟩], [] => fun s =>
-      match body s with
+      match body {s with inKey := true} with
       | (.error (.returned (.symbol "rank")),_) => (.ok (.symbol "key"),s)
       | _ => unknown "rank" s
     | _,_,_ => unknown "closure"
@@ -139,8 +149,14 @@ def machine (next : Rec) (g : Graph) (roots : Option (List Nat)) (x : Nat) (ance
     | .binding "sorted",[.symbol "edges"],[("key",.symbol "key")] =>
       pureE (.items ((g x).map Value.obj))
     | _,_,_ => unknown "named call"
-  generator := fun _ _ => pureE .nil
-  makeSlice := fun _ _ _ => pureE .nil
+  -- Only the diagnostic witness is abstracted as renderable. In particular,
+  -- a generator over a path may perform writes and cannot be discarded.
+  generator := fun src _ => match src with
+    | .symbol "witness" => pureE (.symbol "rendering")
+    | _ => unknown "generator outside rendering"
+  makeSlice := fun start upper stride => match start, upper, stride with
+    | .symbol "offset", .nil, .nil => pureE (.symbol "suffix")
+    | _, _, _ => unknown "unsupported slice"
   formatValue := fun _ _ => pureE (.text "")
 
 -- A successful call has to restore the stack and agree on membership and
@@ -270,7 +286,7 @@ theorem alreadyReported (s : Frame) :
 theorem backEdge (ds : List Nat) :
     guardB M (frame parents ds) =
       if x ∈ parents then (.error (.returned .nil),
-      { frame parents ds with reported := true, halted := some x }) else (.ok (),frame parents ds) := by
+      { frame parents ds with reported := true, halted := some x, hasWitness := true, hasNames := true }) else (.ok (),frame parents ds) := by
   change ((if decide (x ∈ parents) then _ else AstichiLean.skip) (frame parents ds)) = _
   by_cases h : x ∈ parents <;> simp only [h,decide_true,decide_false,ite_true,ite_false,Bool.false_eq_true] <;> try rfl
   have hit : x ∈ (ids (path parents x)).getD [] := by rw [path,idsMap]; simp
