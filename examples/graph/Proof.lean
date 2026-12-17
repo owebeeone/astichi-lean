@@ -14,15 +14,16 @@ structure Frame where
   active : List Nat
   seen : List Nat
   output : List Nat
-  row : Nat := 0
+  row : Option (String × Nat) := none
   reported : Bool := false
+  halted : Option Nat := none
 
-def frame (active done : List Nat) : Frame := ⟨active,done,done,0,false⟩
+def frame (active done : List Nat) : Frame := ⟨active,done,done,none,false,none⟩
 abbrev Result := Except Exit Unit × Frame
 
 def abort : Option Nat → Exit
   | none => .unsupported "fuel"
-  | some x => .raised (.obj x)
+  | some x => .raised (.tuple [.symbol "cycle", .obj x])
 
 def encode (a : List Nat) : Outcome → Result
   | .error e => (.error (abort e), frame [] [])
@@ -32,83 +33,108 @@ def response (a : List Nat) : Outcome → Except Exit Value × Frame
   | .error e => (.error (abort e), frame [] [])
   | .ok ds => (.ok .nil, frame a ds)
 
+def path (stack : List Nat) (v : Nat) := (v::stack).reverse.map Value.obj
+
+def ids : List Value → Option (List Nat)
+  | [] => some []
+  | .obj y :: ys => (ids ys).map (y :: ·)
+  | _ => none
+
+theorem idsMap (vs : List Nat) : ids (vs.map Value.obj) = some vs := by
+  induction vs <;> simp_all [ids]
+
+theorem pathStep (a : List Nat) (x y : Nat) :
+    ids (path a x ++ [.obj y]) = some (y :: x :: a).reverse := by
+  rw [←idsMap (y :: x :: a).reverse, List.reverse_cons, List.map_append]
+  rfl
+
+-- A root row is a record carrying a key. The inner loop binds an ID directly.
+-- Inaccessible locals never alias another loop's cursor.
 -- The environment below is the proof client's API contract. The symbol
 -- "here" denotes this frame's argument, distinct from its loop cursor.
-def lookup (roots : List Nat) (key : String) : Expr Frame :=
+def lookup (roots ancestors : List Nat) (x : Nat) (key : String) : Expr Frame :=
   match key with
-  | Role.vertex => pureE (.text "here")
-  | Role.rootRow | Role.cursor => fun s => (.ok (.obj s.row),s)
+  | Role.vertex => pureE (.symbol "here")
+  | Role.rootRow => fun s => match s.row with
+    | some (Role.rootRow,y) => (.ok (.tuple [.obj y]),s)
+    | _ => unknown "unbound record" s
+  | Role.cursor => fun s => match s.row with
+    | some (Role.cursor,y) => (.ok (.obj y),s)
+    | _ => unknown "unbound neighbor" s
   | Role.roots => pureE (.items (roots.map Value.obj))
   | Role.errorFlag => pureE (.bool false)
-  | Role.trail => pureE (.items [])
+  | Role.trail => pureE (.items (path ancestors x))
   | Role.witness | Role.message | Role.owner | Role.record | Role.seen | Role.stack
   | Role.edges | Role.result | Role.visit | "sorted" | Role.diagnostic
-  | Role.order | Role.indexArg => pureE (.text key)
+  | Role.order | Role.indexArg => pureE (.binding key)
   | _ => unknown "unbound"
 
 def store (x : Nat) : String → Value → Block Frame
-  | Role.rootRow, .obj y | Role.cursor, .obj y => fun s => (.ok (),{s with row := y})
+  | Role.rootRow, .obj y => fun s => (.ok (),{s with row := some (Role.rootRow,y)})
+  | Role.cursor, .obj y => fun s => (.ok (),{s with row := some (Role.cursor,y)})
   | Role.witness, _ | Role.message, _ => AstichiLean.skip
   | Role.errorFlag, .bool true => fun s =>
-    if s.reported then (.error (abort (some x)),frame [] [])
+    if s.reported then (.ok (), {s with halted := some x})
     else unknown "missing diagnostic" s
   | _, _ => unknown "write"
 
 def method : Value → Value → Expr Frame
-  | .text Role.stack, .text "add" => pureE (.text "push")
-  | .text Role.stack, .text "remove" => pureE (.text "pop")
-  | .text Role.seen, .text "add" => pureE (.text "mark")
-  | .text Role.result, .text "append" => pureE (.text "emit")
-  | .text Role.edges, .text "get" => pureE (.text "neighbors")
-  | .obj y, .text Role.vertex => pureE (.obj y)
-  | .items _, .text "index" => pureE (.text "position")
-  | .text " -> ", .text "join" => pureE (.text "join")
-  | .text Role.owner, .text Role.ownerName => pureE (.text "")
+  | .binding Role.stack, .text "add" => pureE (.symbol "push")
+  | .binding Role.stack, .text "remove" => pureE (.symbol "pop")
+  | .binding Role.seen, .text "add" => pureE (.symbol "mark")
+  | .binding Role.result, .text "append" => pureE (.symbol "emit")
+  | .binding Role.edges, .text "get" => pureE (.symbol "neighbors")
+  | .tuple [.obj y], .text Role.vertex => pureE (.obj y)
+  | .items p, .text "index" => pureE (.tuple [.symbol "position", .items p])
+  | .text " -> ", .text "join" => pureE (.symbol "join")
+  | .binding Role.owner, .text Role.ownerName => pureE (.text "")
   | _, _ => unknown "attribute"
 
 def invoke (next : Rec) (x : Nat) : Value → List Value → Expr Frame
-  | .text "push", [.text "here"] => fun s => (.ok .nil, {s with active := x :: s.active})
-  | .text "pop", [.text "here"] => fun s =>
+  | .symbol "push", [.symbol "here"] => fun s => (.ok .nil, {s with active := x :: s.active})
+  | .symbol "pop", [.symbol "here"] => fun s =>
     if s.active.head? == some x then (.ok .nil, {s with active := s.active.tail})
     else unknown "pop" s
-  | .text "mark", [.text "here"] => fun s => (.ok .nil, {s with seen := x :: s.seen})
-  | .text "emit", [.text "here"] => fun s => (.ok .nil, {s with output := x :: s.output})
-  | .text "neighbors", [.text "here", .tuple []] => pureE (.text "edges")
-  | .text Role.visit, [.obj y, .items _] => fun s =>
-    response s.active (next s.active y s.seen)
-  | .text Role.diagnostic, [.text "record", .text "cycle", .text _] =>
+  | .symbol "mark", [.symbol "here"] => fun s => (.ok .nil, {s with seen := x :: s.seen})
+  | .symbol "emit", [.symbol "here"] => fun s => (.ok .nil, {s with output := x :: s.output})
+  | .symbol "neighbors", [.symbol "here", .tuple []] => pureE (.symbol "edges")
+  | .binding Role.visit, [.obj y, .items p] => fun s =>
+    if ids p = some (y::s.active).reverse then response s.active (next s.active y s.seen)
+    else unknown "invalid child path" s
+  | .binding Role.diagnostic, [.symbol "record", .text "cycle", .text _] =>
     fun s => (.ok .nil,{s with reported := true})
-  | .text "position", [.text "here"] => pureE .nil
-  | .text "join", [_] => pureE (.text "")
+  | .tuple [.symbol "position", .items p], [.symbol "here"] =>
+    if x ∈ (ids p).getD [] then pureE .nil else unknown "absent vertex"
+  | .symbol "join", [_] => pureE (.text "")
   | _, _ => unknown "call"
 
-def machine (next : Rec) (g : Graph) (roots : List Nat) (x : Nat)
+def machine (next : Rec) (g : Graph) (roots : List Nat) (x : Nat) (ancestors : List Nat)
     : Machine Frame where
-  readVar := lookup roots
+  readVar := lookup roots ancestors x
   writeVar := store x
   truth := fun v => match v with
     | .bool b => pureE b
     | _ => unknown "truth"
   binary := fun op key bag => match op, key, bag with
-    | "In", .text "here", .text Role.seen => fun s => (.ok (.bool (decide (x ∈ s.seen))),s)
-    | "In", .text "here", .text Role.stack => fun s => (.ok (.bool (decide (x ∈ s.active))),s)
+    | "In", .symbol "here", .binding Role.seen => fun s => (.ok (.bool (decide (x ∈ s.seen))),s)
+    | "In", .symbol "here", .binding Role.stack => fun s => (.ok (.bool (decide (x ∈ s.active))),s)
     | _, _, _ => unknown "membership"
   attr := method
   invoke := invoke next x
   index := fun v k => match v,k with
-    | .text Role.record, .text "here" => pureE (.text "record")
+    | .binding Role.record, .symbol "here" => pureE (.symbol "record")
     | .items _, .nil => pureE .nil
-    | .text Role.order, .text Role.indexArg => pureE (.text "rank")
+    | .binding Role.order, .binding Role.indexArg => pureE (.symbol "rank")
     | _, _ => unknown "index"
   closure := fun name params captures body =>
     match name,params,captures with
     | "<lambda>", [⟨"positional",Role.indexArg,none⟩], [] => fun s =>
       match body s with
-      | (.error (.returned (.text "rank")),_) => (.ok (.text "key"),s)
+      | (.error (.returned (.symbol "rank")),_) => (.ok (.symbol "key"),s)
       | _ => unknown "rank" s
     | _,_,_ => unknown "closure"
   invokeNamed := fun fn args kwargs => match fn,args,kwargs with
-    | .text "sorted",[.text "edges"],[("key",.text "key")] =>
+    | .binding "sorted",[.symbol "edges"],[("key",.symbol "key")] =>
       pureE (.items ((g x).map Value.obj))
     | _,_,_ => unknown "named call"
   generator := fun _ _ => pureE .nil
@@ -118,40 +144,65 @@ def machine (next : Rec) (g : Graph) (roots : List Nat) (x : Nat)
 -- A successful call has to restore the stack and agree on membership and
 -- publication. An unsupported operation is never a cycle or an acceptance.
 def finish (active : List Nat) : Result → Outcome
-  | (.error (.raised (.obj y)), _) => .error (some y)
+  | (.error (.raised (.tuple [.symbol "cycle", .obj y])), _) => .error (some y)
+  | (.error (.returned .nil), {halted := some x, ..}) => .error (some x)
   | (.ok (),s) | (.error (.returned .nil),s) =>
-    if s.active = active ∧ s.seen = s.output ∧ s.reported = false then .ok s.output
+    if s.halted = none ∧ s.active = active ∧ s.seen = s.output ∧ s.reported = false then .ok s.output
     else .error none
   | _ => .error none
 
 def runVisit (g : Graph) : Nat → Rec
   | 0 => fun _ _ _ => .error none
   | fuel+1 => fun a x ds =>
-    let m := machine (runVisit g fuel) g [] x
+    let m := machine (runVisit g fuel) g [] x a
     finish a (callback m (frame a ds))
 
 def run (g : Graph) (nodes : List Nat) : Outcome :=
-  let m := machine (runVisit g (nodes.length + 1)) g nodes 0
+  let m := machine (runVisit g (nodes.length + 1)) g nodes 0 []
   match finish [] (driver m (frame [] [])) with
   | .error e => .error e
   | .ok ds => .ok ds.reverse
 
 
 variable (next : Rec) (g : Graph) (roots : List Nat) (x : Nat)
-local notation "M" => machine next g roots x
+variable (parents : List Nat)
+local notation "M" => machine next g roots x parents
 
-theorem innerStep (a ds : List Nat) (y : Nat) :
-    AstichiLean.seq ((M).writeVar Role.cursor (.obj y)) (innerIteration M) (frame a ds) =
-      encode a (next a y ds) := by
-  change bindE (fun _ => response a (next a y ds)) (fun _ => AstichiLean.skip) (frame a ds) = _
-  cases next a y ds <;> rfl
+-- Prove the two calls before specialising the machine. These equations
+-- cannot identify a row with its key or an outer row with the inner cursor.
+theorem childBinding {S : Type} (m : Machine S) :
+    innerIteration m =
+    let child := m.readVar Role.cursor
+    let path := sequenceParts [bindE (m.readVar Role.trail) m.asList,
+                               bindE child (fun v => pureE [v])]
+    bindE (call m (m.readVar Role.visit)
+      [child, bindE path (fun vs => pureE (.items vs))]) (fun _ => AstichiLean.skip) := rfl
 
-theorem outerStep (a ds : List Nat) (y : Nat) :
-    AstichiLean.seq ((M).writeVar Role.rootRow (.obj y)) (outerIteration M) (frame a ds) =
-      encode a (next a y ds) := by
-  change AstichiLean.seq (bindE (fun _ => response a (next a y ds)) (fun _ => AstichiLean.skip))
-    (branch M ((M).readVar Role.errorFlag) (stop .broke) AstichiLean.skip) (frame a ds) = _
-  cases next a y ds <;> rfl
+theorem rootBinding {S : Type} (m : Machine S) :
+    outerIteration m =
+    let id := both m.attr (m.readVar Role.rootRow) (pureE (.text Role.vertex))
+    AstichiLean.seq
+      (bindE (call m (m.readVar Role.visit)
+        [id,bindE (evalAll [id]) (fun vs => pureE (.items vs))]) (fun _ => AstichiLean.skip))
+      (branch m (m.readVar Role.errorFlag) (stop .broke) AstichiLean.skip) := rfl
+
+theorem innerStep (ds : List Nat) (y : Nat) :
+    AstichiLean.seq ((M).writeVar Role.cursor (.obj y)) (innerIteration M) (frame (x::parents) ds) =
+      encode (x::parents) (next (x::parents) y ds) := by
+  rw [childBinding]
+  simp only [AstichiLean.seq,bindE, machine,Role.cursor,Role.visit,Role.trail,
+    lookup,store,call,evalAll,frame,sequenceParts,pureE, invoke,
+    List.flatten_cons,List.flatten_nil,List.append_nil,pathStep,ite_true]
+  cases next (x::parents) y ds <;> rfl
+
+theorem outerStep (ds : List Nat) (y : Nat) :
+    AstichiLean.seq ((M).writeVar Role.rootRow (.obj y)) (outerIteration M) (frame [] ds) =
+      encode [] (next [] y ds) := by
+  rw [rootBinding]
+  simp only [AstichiLean.seq,bindE, machine,Role.visit,Role.rootRow,Role.vertex,
+    lookup,store,call,evalAll,frame,pureE,invoke,method,both,ids,
+    Option.map_some,List.reverse_singleton,ite_true]
+  cases next [] y ds <;> rfl
 
 theorem loopCorrect (key : String) (body : Block Frame) (a : List Nat)
     (step : ∀ ds y, AstichiLean.seq ((M).writeVar key (.obj y)) body (frame a ds)
@@ -179,28 +230,28 @@ theorem tailCorrect (a ds : List Nat) :
       (.ok Value.nil,frame a ds) else unknown "pop" (frame (x::a) ds))
       (fun _ => AstichiLean.skip))
     (AstichiLean.seq
-      (bindE (invoke next x (.text "mark") [.text "here"]) (fun _ => AstichiLean.skip))
-      (bindE (invoke next x (.text "emit") [.text "here"]) (fun _ => AstichiLean.skip)))
+      (bindE (invoke next x (.symbol "mark") [.symbol "here"]) (fun _ => AstichiLean.skip))
+      (bindE (invoke next x (.symbol "emit") [.symbol "here"]) (fun _ => AstichiLean.skip)))
     (frame (x::a) ds)) = _
   simp only [beq_self_eq_true, ite_true]
   exact finishFrame _ _
 
 theorem one (a ds : List Nat) :
-    finish a (descend (machine next g [] x) (frame a ds)) =
+    finish a (descend (machine next g [] x a) (frame a ds)) =
     match scan (next (x::a)) (g x) ds with
     | .error e => .error e
     | .ok after => .ok (x::after) := by
-  let m := machine next g [] x
+  let m := machine next g [] x a
   change finish a (AstichiLean.seq
     (forEach m Role.cursor (innerIteration m) AstichiLean.skip ((g x).map Value.obj))
     (afterLoop m) (frame (x::a) ds)) = _
-  have h := loopCorrect next g [] x Role.cursor (innerIteration m)
-    (x::a) (innerStep next g [] x (x::a)) (g x) ds
+  have h := loopCorrect next g [] x a Role.cursor (innerIteration m)
+    (x::a) (innerStep next g [] x a) (g x) ds
   unfold AstichiLean.seq bindE
   rw [h]
   cases scan (next (x::a)) (g x) ds with
   | error e => cases e <;> rfl
-  | ok after => exact tailCorrect next g [] x a after
+  | ok after => exact tailCorrect next g [] x a a after
 
 theorem entry (a ds : List Nat) :
     guardA M (frame a ds) =
@@ -208,11 +259,22 @@ theorem entry (a ds : List Nat) :
   change ((if decide (x ∈ ds) then _ else AstichiLean.skip) (frame a ds)) = _
   by_cases h : x ∈ ds <;> simp only [h,decide_true,decide_false,ite_true,ite_false,Bool.false_eq_true] <;> rfl
 
-theorem backEdge (a ds : List Nat) :
-    guardB M (frame a ds) =
-      if x ∈ a then (.error (abort (some x)),frame [] []) else (.ok (),frame a ds) := by
-  change ((if decide (x ∈ a) then _ else AstichiLean.skip) (frame a ds)) = _
-  by_cases h : x ∈ a <;> simp only [h,decide_true,decide_false,ite_true,ite_false,Bool.false_eq_true] <;> rfl
+-- After a report, further callbacks must return without visiting more nodes.
+theorem alreadyReported (s : Frame) :
+    let m := { M with readVar := fun k =>
+      if k = Role.errorFlag then pureE (.bool true) else (M).readVar k }
+    callback m s = (.error (.returned .nil),s) := by rfl
+
+theorem backEdge (ds : List Nat) :
+    guardB M (frame parents ds) =
+      if x ∈ parents then (.error (.returned .nil),
+      { frame parents ds with reported := true, halted := some x }) else (.ok (),frame parents ds) := by
+  change ((if decide (x ∈ parents) then _ else AstichiLean.skip) (frame parents ds)) = _
+  by_cases h : x ∈ parents <;> simp only [h,decide_true,decide_false,ite_true,ite_false,Bool.false_eq_true] <;> try rfl
+  have hit : x ∈ (ids (path parents x)).getD [] := by rw [path,idsMap]; simp
+  simp only [bindE,both, machine, lookup, pureE, method, sliceValue, invoke,
+    frame,AstichiLean.seq,call,evalAll,hit,ite_true]
+  rfl
 
 theorem refinement (fuel : Nat) : runVisit g fuel = visit g fuel := by
   induction fuel with
@@ -220,9 +282,9 @@ theorem refinement (fuel : Nat) : runVisit g fuel = visit g fuel := by
   | succ n ih =>
     funext a u ds
     rw [runVisit,visit,ih]
-    let m := machine (visit g n) g [] u
+    let m := machine (visit g n) g [] u a
     change finish a (AstichiLean.seq (guardA m) (AstichiLean.seq (guardB m) (descend m)) (frame a ds)) = _
-    have ha := entry (visit g n) g [] u a ds
+    have ha := entry (visit g n) g [] u a a ds
     have hb := backEdge (visit g n) g [] u a ds
     unfold AstichiLean.seq bindE
     dsimp only
@@ -244,8 +306,8 @@ theorem driverRefinement (nodes : List Nat) :
   unfold run traverse
   rw [refinement]
   let step := visit g (nodes.length + 1)
-  let m := machine step g nodes 0
-  have h := loopCorrect step g nodes 0 Role.rootRow (outerIteration m)
+  let m := machine step g nodes 0 []
+  have h := loopCorrect step g nodes 0 [] Role.rootRow (outerIteration m)
     [] (outerStep step g nodes 0 []) nodes []
   have driverEq : driver m (frame [] []) = encode [] (scan (step []) nodes []) := h
   change (show Outcome from match finish [] (driver m (frame [] [])) with
@@ -304,6 +366,16 @@ theorem setupBinding {S : Type} (m : Machine S) :
       [⟨"positional", Role.vertex,none⟩,⟨"positional",Role.trail,none⟩]
       [Role.errorFlag] (callback m)))))) := by rfl
 
+-- Check the counter binder, lexical capture and full two-statement body
+-- together. The final delivery action is supplied by the generated fragment.
+theorem reporterBinding {S : Type} (m : Machine S) :
+    reporterSetup m =
+    AstichiLean.seq (m.writeVar Role.errorCount (.int 0))
+    (define m Role.diagnostic [] (makeFunction m Role.diagnostic
+      [⟨"positional",Role.rootRow,none⟩,⟨"positional",Role.suffix,none⟩,
+       ⟨"positional",Role.detail,none⟩]
+      [Role.errorCount] (AstichiLean.seq (increment m) (deliver m)))) := rfl
+
 -- Assuming a successful diagnostic write and a shared counter, the first
 -- report makes the enclosing loop skip publication. A clean pass proceeds.
 def clean : Locals := fun k => if k = Role.errorCount then some (.int 0) else none
@@ -321,12 +393,12 @@ def byKey (rank : Rank) (key : String) (rows : List Nat) :=
   rows.mergeSort fun i j => decide (rank key i ≤ rank key j)
 
 def reader (rank : Rank) (rows : Rows) : Machine Locals := {basic with
-  readVar := fun k => pureE (.text k)
+  readVar := fun k => pureE (.binding k)
   attr := fun obj key => match obj,key with
-    | .text Role.context,.text "records" => pureE (.text "records")
+    | .binding Role.context,.text "records" => pureE (.symbol "records")
     | _,_ => unknown "attribute"
   invoke := fun f args => match f,args with
-    | .text "records",[.text k] => pureE (.items ((rows k).map Value.obj))
+    | .symbol "records",[.binding k] => pureE (.items ((rows k).map Value.obj))
     | _,_ => unknown "read"
   rank := fun v k => match v with
     | .obj i => pureE (rank k i)
@@ -401,6 +473,10 @@ theorem fromRecords (rank : Rank) (rows : Rows) (resolve : Nat → List Nat → 
   exact ⟨_, by simp [schedule,h], correct _ (closed i inside)⟩
 
 #print axioms inputOrder
+#print axioms childBinding
+#print axioms rootBinding
+#print axioms alreadyReported
+#print axioms reporterBinding
 #print axioms setupBinding
 #print axioms firstReport
 #print axioms fromRecords

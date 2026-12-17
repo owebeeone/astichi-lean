@@ -6,7 +6,7 @@ from importlib.resources import files
 import re
 from . import ir
 from .arguments import lane
-from .fragment import Fragment, walk
+from .fragment import Fragment, map_children, walk
 
 
 def prelude() -> str:
@@ -37,6 +37,30 @@ def port_name(h: ir.Hole) -> str:
     return "port_" + h.name
 
 
+class RowPort(ir.Port):
+    """Emitter-only marker for a computation abstracted over its row machine."""
+
+    __slots__ = ()
+
+
+def port_value(port: ir.Port) -> str:
+    name = port_name(port.hole)
+    return f"({name} _m)" if isinstance(port, RowPort) else name
+
+
+def row_holes(fragment: Fragment) -> set[ir.Hole]:
+    return {
+        port.hole
+        for row, _ in walk(fragment.root)
+        if isinstance(row, (ir.Collect, ir.Comprehension))
+        for item in (*row.filters, row.value)
+        for port, _ in walk(item)
+        if isinstance(port, ir.Port)
+        and not port.inserted
+        and isinstance(port.hole, (ir.ExpressionHole, ir.ElementHole, ir.ArgumentsHole))
+    }
+
+
 def items(entries: tuple[ir.Node, ...]) -> str:
     return "[" + ", ".join(map(term, entries)) + "]"
 
@@ -53,7 +77,7 @@ def argument_list(args: ir.Arguments, *, keywords: bool) -> str:
             if fixed:
                 chunks.append(items(tuple(fixed)))
                 fixed.clear()
-            port = port_name(node.hole)
+            port = port_value(node)
             if type(node.hole) is ir.ArgumentsHole:
                 port += ".keywords" if keywords else ".positional"
             chunks.append(port)
@@ -96,11 +120,11 @@ def expanded(entries: tuple[ir.Node, ...]) -> str:
         if isinstance(entry, ir.Spread):
             parts.append(f"(bindE {term(entry.value)} _m.asList)")
         elif isinstance(entry, ir.Port) and type(entry.hole) is ir.ArgumentsHole:
-            parts.append(f"(evalAll {port_name(entry.hole)}.positional)")
+            parts.append(f"(evalAll {port_value(entry)}.positional)")
         elif isinstance(entry, ir.Port) and isinstance(
             entry.hole, (ir.ElementHole, ir.PositionalHole)
         ):
-            values = items(entry.inserted) if entry.inserted else port_name(entry.hole)
+            values = items(entry.inserted) if entry.inserted else port_value(entry)
             parts.append(f"(evalAll {values})")
         else:
             parts.append(f"(bindE {term(entry)} (fun x => pureE [x]))")
@@ -120,6 +144,23 @@ def parameter_list(params: ir.Parameters) -> str:
     return "(" + " ++ ".join(chunks) + ")" if chunks else "[]"
 
 
+def condition(test: ir.Node, yes: str, no: str) -> str:
+    """A control-flow test jumps directly on a short circuit, without retesting."""
+    match test:
+        case ir.Part(body=b):
+            return condition(b, yes, no)
+        case ir.LogicalOr(a, b):
+            return condition(a, yes, condition(b, yes, no))
+        case ir.LogicalAnd(a, b):
+            return condition(a, condition(b, yes, no), no)
+        case ir.Negate(v):
+            return condition(v, no, yes)
+        case ir.Conditional(t, a, b):
+            return condition(t, condition(a, yes, no), condition(b, yes, no))
+        case _:
+            return f"(branch _m {term(test)} {yes} {no})"
+
+
 def term(n: ir.Node) -> str:
     match n:
         case ir.Part(body=b):
@@ -129,7 +170,7 @@ def term(n: ir.Node) -> str:
         case ir.Port(h, fallback, inserted):
             if inserted:
                 return sequence(inserted)
-            p = port_name(h)
+            p = port_value(n)
             if fallback is not None:
                 return f"({p}.getD {term(fallback)})"
             if isinstance(h, ir.External):
@@ -154,7 +195,7 @@ def term(n: ir.Node) -> str:
             return f"(bindE (_m.loadImport {quote(module)} {quote(member)}) (_m.writeVar {quote(k)}))"
         case ir.Clause(branch):
             guard = branch.statements[-1]
-            return f"(fun rest => branch _m {term(guard.condition)} {term(guard.yes)} rest)"
+            return f"(fun rest => {condition(guard.condition,term(guard.yes),'rest')})"
         case ir.Alternatives(clauses, otherwise):
             result = term(otherwise)
             if not clauses.inserted:
@@ -182,13 +223,13 @@ def term(n: ir.Node) -> str:
                 return f"(bindE {expanded(entries)} (fun xs => pureE (.{kind} xs)))"
             make = {"set": "_m.makeSet", "text": "joinText", "map": "_m.mapping"}[kind]
             return f"(bindE (evalAll {items(entries)}) {make})"
-        case ir.Comprehension(kind, names, source, checks, value):
+        case ir.Comprehension(kind, unpack, names, source, checks, value):
             projection = f"(bindE {term(value)} (fun v => pureE [v]))"
             for check in reversed(checks):
-                projection = f"(branch _m {term(check)} {projection} (pureE []))"
+                projection = condition(check, projection, "(pureE [])")
             if kind == "map":
-                return f"(mapComp _m {strings(names)} {term(source)} (fun _m => {projection}))"
-            return f"(bindE {term(source)} (fun src => _m.generator src (bindRow _m {strings(names)} (fun _m => {projection}))))"
+                return f"(mapComp _m {str(unpack).lower()} {strings(names)} {term(source)} (fun _m => {projection}))"
+            return f"(bindE {term(source)} (fun src => _m.generator src (bindRow _m {str(unpack).lower()} {strings(names)} (fun _m => {projection}))))"
         case ir.Literal(v):
             return f"(pureE {literal(v)})"
         case ir.BoundName(k) | ir.OuterName(k):
@@ -224,13 +265,13 @@ def term(n: ir.Node) -> str:
         case ir.Binary(op, a, b):
             return f"(both (_m.binary {quote(op)}) {term(a)} {term(b)})"
         case ir.Negate(x):
-            return f"(branch _m {term(x)} (pureE (.bool false)) (pureE (.bool true)))"
+            return condition(x, "(pureE (.bool false))", "(pureE (.bool true))")
         case ir.LogicalAnd(a, b):
             return f"(short _m true {term(a)} {term(b)})"
         case ir.LogicalOr(a, b):
             return f"(short _m false {term(a)} {term(b)})"
         case ir.Conditional(test, yes, no):
-            return f"(branch _m {term(test)} {term(yes)} {term(no)})"
+            return condition(test, term(yes), term(no))
         case ir.Assign(ir.Local(k), rhs):
             return f"(bindE {term(rhs)} (_m.writeVar {name_term(k)}))"
         case ir.Assign(ir.Access(a, k), rhs):
@@ -246,11 +287,12 @@ def term(n: ir.Node) -> str:
         case ir.Loop(k, x, b, e):
             return f"(loop _m {name_term(k)} {term(x)} {term(b)} {term(e)})"
         case ir.While(t, b, e):
-            return f"(whileLoop _m {term(t)} {term(b)} {term(e)} _m.fuel)"
+            predicate = condition(t, "(pureE true)", "(pureE false)")
+            return f"(whileLoop {predicate} {term(b)} {term(e)} _m.fuel)"
         case ir.Collect(k, source, checks, value):
             projection = f"(bindE {term(value)} (fun v => pureE [v]))"
             for check in reversed(checks):
-                projection = f"(branch _m {term(check)} {projection} (pureE []))"
+                projection = condition(check, projection, "(pureE [])")
             return f"(collect _m {quote(k)} {term(source)} (fun _m => {projection}))"
         case ir.Break():
             return "(stop .broke)"
@@ -264,8 +306,16 @@ def definition(fragment: Fragment, name: str) -> str:
         raise ValueError(f"invalid definition name {name!r}")
     if fragment.issues:
         raise ir.Unsupported("\n".join(map(str, fragment.issues)))
+    scoped = row_holes(fragment)
+
+    def contextual(node):
+        if isinstance(node, ir.Port) and node.hole in scoped:
+            return RowPort(node.hole, node.fallback, node.inserted)
+        return map_children(node, contextual)
+
+    root = contextual(fragment.root) if scoped else fragment.root
     args = []
-    for node, _ in walk(fragment.root):
+    for node, _ in walk(root):
         if not isinstance(node, ir.Port) or node.inserted:
             continue
         h = node.hole
@@ -287,6 +337,8 @@ def definition(fragment: Fragment, name: str) -> str:
             ty = "String"
         else:
             ty = "Value" if isinstance(h, ir.External) else "Expr S"
+        if h in scoped:
+            ty = "Machine S → " + ty
         arg = f"({port_name(h)} : {ty})"
         if arg not in args:
             args.append(arg)
@@ -302,4 +354,4 @@ def definition(fragment: Fragment, name: str) -> str:
         for h in fragment.holes
         if isinstance(h, ir.ImportedName)
     )
-    return f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{term(fragment.root)}"
+    return f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{term(root)}"

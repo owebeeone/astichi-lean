@@ -12,7 +12,11 @@ requires Lean 4 with its standard library, tested with 4.37.0.
 ## Try a guard
 
 Run from the repository root after installing the package or setting
-`PYTHONPATH=src`.
+`PYTHONPATH=src`. For a temporary checkout-only session use
+`export PYTHONPATH=src` in a fresh subshell and exit it when finished.
+Remove `GuardModel.lean` after checking it if you do not need the file.
+For an installed copy use `python -m pip install .` in a virtual environment
+and `python -m pip uninstall astichi-lean` to remove it.
 
 ```python
 import ast
@@ -130,7 +134,18 @@ same-name outer reference. Payload-local imports use
 `__astichi_ph_0__=astichi_import(x)` and contribute no runtime argument.
 When a binding lives outside the tree, pass it explicitly. Bind separate
 instances before insertion if they need different names. The client still
-owns hygienic renaming and any wiring across sibling scopes.
+owns hygienic renaming and any wiring across sibling scopes. Free imports
+flow into nested declarations. If a nested definition rebinds an inherited
+import, use its materialized tree instead. The source interface reports the
+ambiguous scope as unsupported.
+
+A computation in a comprehension filter or result takes an additional
+machine argument. For example, the hole in
+`[astichi_hole(element) for x in xs]` takes `Machine S → Expr S`.
+Supply the child's definition itself so that it reads each row's `x`.
+The same convention applies to argument and element lists used there.
+Identifier and external value parameters stay constant. See the
+[scope comparisons](examples/scope.py).
 
 Signature holes accept `def astichi_params(...): pass` fragments of type
 `Parameters S`. A conditional target accepts `def astichi_elif(): ...`
@@ -147,7 +162,8 @@ that same immutable tree with [`project`](src/astichi_lean/projection.py).
 The [Lean proof](examples/graph/Proof.lean) shows that the generated
 callback implements one step of depth-first search and that the generated
 driver agrees with the [reference graph traversal](examples/graph/Graph.lean).
-For a closed finite graph, success is equivalent to acyclicity. On success
+This statement concerns the model of the two projections with the example's
+machine. For a closed finite graph, success is equivalent to acyclicity. On success
 each vertex occurs once and every prerequisite occurs earlier.
 
 The Python package has no graph algorithm, domain names or dependency on
@@ -217,6 +233,11 @@ the guard, factory and graph proofs in a temporary directory. The command
 below adds independent replay and saves a standalone Lean file. Use
 `--exercise` only with a trusted fixture. That option executes the Python
 operation, compares results and runs identifier-renaming and fault checks.
+Both `--exercise` and `--replay` default to off. Without `--cycle-output`,
+all output is temporary. With it, the command creates a new file only
+after every requested check passes. Choose a fresh path each time. Remove
+the saved proof when finished, for example with `rm dist/Cycle.lean`
+if you created that file below.
 
 ```sh
 mkdir -p dist

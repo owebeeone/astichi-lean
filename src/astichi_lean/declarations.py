@@ -11,7 +11,65 @@ if TYPE_CHECKING:
     from .lower import Lower
 
 
-def parameters(lower: Lower, args: ast.arguments) -> ir.Parameters:
+class LocalNames(ast.NodeVisitor):
+    """Bindings belonging to this definition, excluding child scopes."""
+
+    def __init__(self):
+        self.names = set()
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.names.add(node.id)
+
+    def visit_arg(self, node):
+        self.names.add(node.arg)
+
+    def visit_alias(self, node):
+        self.names.add(node.asname or node.name.split(".")[0])
+
+    def visit_ExceptHandler(self, node):
+        if node.name:
+            self.names.add(node.name)
+        self.generic_visit(node)
+
+    def visit_FunctionDef(self, node):
+        self.names.add(node.name)
+
+    visit_ClassDef = visit_FunctionDef
+
+    def visit_Lambda(self, node):
+        pass
+
+    visit_DictComp = visit_ListComp = visit_GeneratorExp = visit_SetComp = visit_Lambda
+
+
+def child_scope(
+    lower: Lower, name: str, args: ast.arguments | None, body: list[ast.stmt]
+):
+    from .lower import boundary
+
+    child = type(lower)(lower.origin + "." + name)
+    if lower.imports:
+        bound = LocalNames()
+        if args is not None:
+            bound.visit(args)
+        for line in body:
+            bound.visit(line)
+            if isinstance(line, ast.Expr) and (
+                entry := boundary(line.value, "astichi_import")
+            ):
+                bound.names.add(entry[0])
+        # Only free references are safe to forward from a source snapshot.
+        # Collision handling needs the client's final hygienic names.
+        if bound.names.intersection(lower.imports):
+            return None
+        child.imports = lower.imports.copy()
+    return child
+
+
+def parameters(
+    lower: Lower, args: ast.arguments, *, scope: Lower | None = None
+) -> ir.Parameters:
     entries = []
     positional = [*args.posonlyargs, *args.args]
     defaults = [None] * (len(positional) - len(args.defaults)) + args.defaults
@@ -29,7 +87,7 @@ def parameters(lower: Lower, args: ast.arguments) -> ir.Parameters:
             entries.append(
                 ir.Parameter(
                     kind,
-                    lower.local(a.arg),
+                    (scope or lower).local(a.arg),
                     lower.expr(default) if default is not None else None,
                 )
             )
@@ -49,7 +107,11 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     if n.type_params:
         return lower.unknown(n, "type parameters")
     decorators = tuple(map(lower.expr, n.decorator_list))
-    inner = type(lower)(lower.origin + "." + n.name)
+    inner = child_scope(
+        lower, n.name, n.args if isinstance(n, ast.FunctionDef) else None, n.body
+    )
+    if inner is None:
+        return lower.unknown(n, "shadowed boundary name")
     if isinstance(n, ast.ClassDef):
         if n.keywords:
             return lower.unknown(n, "class keywords")
@@ -61,10 +123,12 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
         )
     if n.returns or n.type_comment:
         return lower.unknown(n, "function annotation")
-    params = parameters(lower, n.args)
+    params = parameters(lower, n.args, scope=inner)
     captures = tuple(
         x for line in n.body if isinstance(line, ast.Nonlocal) for x in line.names
     )
+    if set(captures).intersection(inner.imports):
+        return lower.unknown(n, "renamed nonlocal capture")
     if n.args.vararg:
         inner.vararg = n.args.vararg.arg
     body = inner.fragment(

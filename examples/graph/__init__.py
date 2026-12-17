@@ -35,6 +35,9 @@ def definitions(tree, *, function: str, reporter: str) -> str:
     ]
     if len(reporters) != 1:
         raise ValueError("missing or ambiguous diagnostic function")
+    r = outer.statements.index(reporters[0])
+    if not r:
+        raise ValueError("missing initial counter")
     children = [s for s in fn.body.statements if isinstance(s, ir.Loop)]
     driver = outer.statements[i + 1]
     if len(children) != 1 or not isinstance(driver, ir.Loop):
@@ -48,6 +51,10 @@ def definitions(tree, *, function: str, reporter: str) -> str:
             project(program, fn.body, start=1, stop=2).definition("guardB"),
             project(program, fn.body, start=2).definition("descend"),
             project(program, outer, start=i - 4, stop=i + 1).definition("setup"),
+            project(program, outer, start=r - 1, stop=r + 1).definition(
+                "reporterSetup"
+            ),
+            project(program, reporters[0].body, start=-1).definition("deliver"),
             project(program, reporters[0].body, stop=1).definition("increment"),
             project(program, outer, start=i + 2, stop=i + 3).definition(
                 "diagnosticGate"

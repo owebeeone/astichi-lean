@@ -11,6 +11,9 @@ inductive Value where
   | int (i : Int)
   | text (s : String)
   | obj (id : Nat)
+  -- Client capabilities and symbolic references cannot be forged by Python literals.
+  | symbol (tag : String)
+  | binding (name : String)
   | items (xs : List Value)
   | tuple (xs : List Value)
   deriving Repr
@@ -132,13 +135,13 @@ def forEach (m : Machine S) (name : String) (body exhausted : Block S) :
 def loop (m : Machine S) (name : String) (src : Expr S) (body exhausted : Block S) : Block S :=
   bindE src fun v => bindE (m.asList v) (forEach m name body exhausted)
 
-def whileLoop (m : Machine S) (test : Expr S) (body exhausted : Block S) : Nat → Block S
-  | 0 => branch m test (unknown "loop limit") exhausted
-  | n + 1 => branch m test (fun s =>
+def whileLoop (test : Effect S Bool) (body exhausted : Block S) : Nat → Block S
+  | 0 => bindE test fun b => if b then unknown "loop limit" else exhausted
+  | n + 1 => bindE test fun b => if b then (fun s =>
     match body s with
-    | (.ok (), t) | (.error .continued, t) => whileLoop m test body exhausted n t
+    | (.ok (), t) | (.error .continued, t) => whileLoop test body exhausted n t
     | (.error .broke, t) => (.ok (), t)
-    | (.error e, t) => (.error e, t)) exhausted
+    | (.error e, t) => (.error e, t)) else exhausted
 
 def collect (m : Machine S) (name : String) (src : Expr S)
     (projectRow : Machine S → Effect S (List Value)) : Expr S :=
@@ -157,7 +160,7 @@ def scalarTruth : Value → Effect Locals Bool
   | .text t => pureE (!t.isEmpty)
   | .items xs => pureE (!xs.isEmpty)
   | .tuple xs => pureE (!xs.isEmpty)
-  | .obj _ => unknown "object truth"
+  | .obj _ | .symbol _ | .binding _ => unknown "object truth"
 
 def scalarBinary (op : String) (x y : Value) : Expr Locals :=
   match x, y with
@@ -257,20 +260,18 @@ def loopPairs (m : Machine S) (keys : List String) (body exhausted : Block S) :
     | (.error .broke,t) => (.ok (),t)
     | (.error e,t) => (.error e,t)
 
-def bindRow (m : Machine S) (names : List String)
+def bindRow (m : Machine S) (destructure : Bool) (names : List String)
     (projectRow : Machine S → Effect S (List α)) (v : Value) : Effect S (List α) :=
-  let row := match names with
-    | [k] => pureE [(k,v)]
-    | _ => unpack m names v
+  let row := if destructure then unpack m names v else pureE (names.zip [v])
   bindE row fun bindings =>
-    projectRow {m with readVar := fun k => match bindings.lookup k with
+    projectRow {m with readVar := fun k => match bindings.reverse.lookup k with
       | some x => pureE x
       | none => m.readVar k}
 
-def mapComp (m : Machine S) (keys : List String) (src : Expr S)
+def mapComp (m : Machine S) (destructure : Bool) (keys : List String) (src : Expr S)
     (projectRow : Machine S → Effect S (List (Value × Value))) : Expr S :=
   bindE src fun v => bindE (m.asList v) fun rows =>
-    bindE (evalAll (rows.map (bindRow m keys projectRow))) fun pairs =>
+    bindE (evalAll (rows.map (bindRow m destructure keys projectRow))) fun pairs =>
       m.mapping pairs.flatten
 
 def sliceValue (m : Machine S) (a b c : Expr S) : Expr S :=

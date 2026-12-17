@@ -24,5 +24,7 @@
   "groups": "classes",
   "members": "fields",
   "groupRank": "class_order",
-  "errorCount": "diagnostic_count"
+  "errorCount": "diagnostic_count",
+  "suffix": "suffix",
+  "detail": "message"
 }

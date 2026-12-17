@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 22 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 26 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -24,7 +24,7 @@ the compiled Lifecycle base concept. It checked the following snapshot.
 Lean accepted one direct definition per resource. The previous survey
 admitted 104 resources and used function-body projections for 43 of them.
 The current survey has no projection fallback. It stops at any untranslatable
-resource. Leanchecker replayed the survey, guard, factory, graph and
+resource. Leanchecker replayed the survey, scope, guard, factory, graph and
 renamed graph modules. The count measures translation. Some definitions
 are open terms or require client implementations of machine operations.
 
@@ -66,12 +66,45 @@ records and compared its result with the generated Lean traversal on all
 It used forward and reverse ordering for each graph. All 1,062 runs agreed
 on the exact order or first cycle witness.
 
-Thirteen isolated source mutations failed during the proof. They altered
+Twenty-three isolated source mutations failed during the proof. They altered
 the two record sort keys, two membership guards, publication order,
 recursive argument, stack cleanup, cycle flag, finished-set update,
 initialization, root visit, diagnostic counter or publication gate.
+Ten controls came from review. They include reading a root in place of a
+neighbor, passing the record instead of its key, using a string in place of
+an ID, losing the recursive path or its lookup, skipping the cycle check,
+raising after setting the flag and breaking counter setup or capture.
 Each changed program still translated. A failed proof indicates a broken
 argument and does not itself establish a counterexample.
+
+### What a green proof means
+
+The initial implementation passed all 1,062 comparisons but also accepted
+a deliberately broken recursive call. In a two-vertex graph where 0 needs
+1, Python visited 0 again and returned a false cycle. The first graph
+machine used one value for the current root and provider. It also treated
+the string `'here'` as a reference to the current vertex. Both mistakes
+could erase a source change before Lean saw its effect.
+
+The corrected client uses separate binding and symbol constructors, checks
+which loop owns each value and requires a record key at the root. The
+`childBinding` and `rootBinding` equations check the actual arguments for
+any machine. The recursive machine checks that each supplied path extends
+the active ancestors with the requested vertex. Losing the path used to
+pass even when Python raised `ValueError` on a self-loop. The client now
+checks that the searched ID occurs on the path. The reporter setup checks
+counter initialization, capture and the position of the increment relative
+to delivery. A separate theorem tests entry after the cycle flag is set.
+
+The chain to inspect is `refinement` (generated callback), `driverRefinement`
+(generated root loop) and `correct` (the verdict for every closed input).
+`accepts`, `rejects` and `ordered` give the consequences. Neither that
+chain nor `fromRecords` executes the generated definition `operation`.
+The latter theorem takes a resolver as a parameter and assumes its graph
+is closed. A resolver that silently drops a real dependency can still
+satisfy that premise. The full-operation comparisons test this gap only on
+the enumerated inputs. Neither injected fault is evidence of a defect in
+the original Lifecycle traversal.
 
 ### Proof boundary
 
@@ -91,6 +124,11 @@ and correspondence to Python remain trusted. The finite comparison is
 independent evidence for that boundary.
 
 ## Composition checks
+
+[The scope fixture](examples/scope.py) compares nested imports and
+comprehension insertions with independently materialized Astichi trees
+for arbitrary machines. Regression tests use different local and outer
+values, tuple unpacking, duplicate targets and stateful truth tests.
 
 The [factory fixture](examples/factory.py) takes
 `InitVarDefaultFactoryEvalNoInit` and `DefaultFactoryLocalArg` from
@@ -123,14 +161,21 @@ The example does not prove the upstream group assignment or real helper.
 
 ## Astichi integration findings
 
-These observations concern the reference checkout. Neither blocks this
-package. Both have a working route using the existing API.
+These observations concern the reference checkout. No changes to that
+checkout are needed for the examples.
 
 - **Documentation discrepancy.** The marker reference describes `_=`
   as a payload declaration carrier. The tested compiler rejects both
   `astichi_funcargs(_=3)` and `astichi_funcargs(_=astichi_import(src))`.
   Use `__astichi_ph_0__=astichi_import(src)` instead. The reference examples
   should be aligned with the supported spelling.
+- **Nested name collision.** With `astichi_import(x)`, a nested
+  `def fn(x): return x`, and a following outer `return x`, binding
+  `x="other"` produced a parameter named `other` and a nested read of
+  `other__astichi_scoped_1` on the tested Python engine. This can leave
+  the read unbound. Investigate hygiene for this combination in Astichi.
+  The adapter rejects ambiguous source shadowing. This does not block
+  the checked corpus or authorize changes in Astichi.
 - **Tree visibility limit.** After `bind_identifier(src="other")` on
   `astichi_funcargs(v=src, __astichi_ph_0__=astichi_import(src))`, the public
   tree still mentions `src` while the assembled call emits `v=other`.

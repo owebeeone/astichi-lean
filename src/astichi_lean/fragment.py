@@ -30,6 +30,8 @@ def walk(
     yield node, path
     if isinstance(node, ir.Port):
         path = (*path, node.hole.name)
+    elif isinstance(node, ir.Part) and node.via:
+        path = (*path, node.via)
     for child in children(node):
         yield from walk(child, path)
 
@@ -90,6 +92,13 @@ def transform(
 ) -> ir.Node:
     if isinstance(node, ir.Part):
         owner = node.body
+    elif isinstance(node, ir.Block) and any(
+        isinstance(s, (ir.ExportName, ir.ImportName)) for s in node.statements
+    ):
+        if isinstance(owner, ir.Block) and owner is not node:
+            owner = ir.Block(owner.statements + node.statements)
+        else:
+            owner = node
     if isinstance(node, ir.Port) and node.hole.name == name:
         if part is None:
             if node.fallback is None or node.inserted:
@@ -98,7 +107,7 @@ def transform(
         if not isinstance(node.hole, (ir.Identifier, ir.External)):
             part = in_scope(part, owner)
         if not isinstance(node.hole, ir.VARIADIC):
-            return part
+            return replace(part, via=name)
         items = sorted((*node.inserted, part), key=lambda c: c.order)
         return ir.Port(node.hole, inserted=tuple(items))
     return map_children(node, lambda child: transform(child, name, part, owner))

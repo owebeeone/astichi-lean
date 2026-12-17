@@ -232,7 +232,12 @@ class Lower:
             ):
                 return ir.Format(self.expr(v), "" if c == -1 else chr(c))
             case ast.Lambda(args=args, body=b):
-                return ir.Lambda(declarations.parameters(self, args), self.expr(b))
+                inner = declarations.child_scope(self, "<lambda>", args, [])
+                if inner is None:
+                    return self.unknown(n, "shadowed boundary name")
+                return ir.Lambda(
+                    declarations.parameters(self, args, scope=inner), inner.expr(b)
+                )
             case ast.Tuple(elts=items) | ast.List(elts=items) if isinstance(
                 n, ast.Tuple
             ) or any(isinstance(x, ast.Starred) for x in items):
@@ -284,6 +289,7 @@ class Lower:
                 )
                 return ir.Comprehension(
                     "map" if mapping else "generator",
+                    isinstance(gen.target, ast.Tuple),
                     names,
                     self.expr(gen.iter),
                     tuple(map(inner.expr, gen.ifs)),

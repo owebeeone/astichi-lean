@@ -238,6 +238,7 @@ class Part(Node):
     syntax: str
     body: Node
     order: int = 0
+    via: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +362,7 @@ class Pair(Node):
 @dataclass(frozen=True, slots=True)
 class Comprehension(Node):
     kind: str
+    unpack: bool
     names: tuple[str, ...]
     source: Node
     filters: tuple[Node, ...]

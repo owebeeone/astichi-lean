@@ -1,0 +1,131 @@
+"""Counterexamples from the independent implementation review."""
+
+import ast
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from astichi_lean import compile_fragment as compile_piece, prelude, Unsupported
+
+
+class ReviewTests(unittest.TestCase):
+    def test_scalar_path(self):
+        child = compile_piece(ast.parse("2/3", mode="eval"), origin="insert")
+        result = compile_piece("return astichi_hole(body)").fill("body", child)
+        self.assertEqual(result.issues[0].path, ("body",))
+        with self.assertRaisesRegex(Unsupported, "body / insert:1:1"):
+            result.definition()
+
+    def test_nested_binding(self):
+        child = "return astichi_pass(x,outer_bind=True)"
+        target = compile_piece(
+            "def fn():\n    astichi_import(x)\n    astichi_hole(body)"
+        )
+        for filled in (
+            target.fill("body", child).bind_identifier(x="other"),
+            target.bind_identifier(x="other").fill("body", child),
+        ):
+            self.assertTrue(filled.closed)
+            self.assertIn('readVar "other"', filled.definition())
+        layered = compile_piece(
+            "astichi_import(x)\ndef fn():\n    astichi_import(y)\n    astichi_hole(body)"
+        )
+        filled = layered.fill("body", child).bind_identifier(x="other", y="extra")
+        self.assertIn('readVar "other"', filled.definition())
+        for shadow in (
+            "def fn(x):\n    return x",
+            "def fn():\n    x = 1\n    return x",
+        ):
+            result = compile_piece(
+                f"astichi_import(x)\n{shadow}\nreturn x"
+            ).bind_identifier(x="other")
+            with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                result.definition()
+
+    def test_exclusive_output(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+        try:
+            from survey import save_proof
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.yidl"
+            source.write_text("untouched")
+            alias = source.with_suffix(".lean")
+            alias.symlink_to(source)
+            hard = source.with_name("hard.lean")
+            hard.hardlink_to(source)
+            for p in (source, alias, hard):
+                with self.assertRaises(FileExistsError):
+                    save_proof(p, "invalid")
+            self.assertEqual(source.read_text(), "untouched")
+            saved = source.with_name("fresh.lean")
+            save_proof(saved, "original")
+            with self.assertRaises(FileExistsError):
+                save_proof(saved, "changed")
+            self.assertEqual(saved.read_text(), "original")
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean needed")
+    def test_semantics(self):
+        target = compile_piece("return [astichi_hole(body) for x in [1,2]]")
+        model = [prelude(), target.definition("rows")]
+        for n in (0, 1):
+            child = compile_piece(
+                ast.parse(f"astichi_pass(x,outer_bind=True)+{n}", mode="eval")
+            )
+            model += [
+                child.definition(f"elem{n}"),
+                target.fill("body", child).definition(f"filled{n}"),
+            ]
+        for name, code in {
+            "nested": "astichi_import(x)\ndef fn(): return x\nreturn x",
+            "unpacked": "return {x:x for (x,) in [(1,)]}",
+            "scalar": "return {x:x for x in [(1,)]}",
+            "badArity": "return {x:x for (x,) in [(1,2)]}",
+            "repeated": "return {x:x for x,x in [(1,2)]}",
+            "condOr": "if x or False: return 7\nreturn 8",
+            "condAnd": "if x and True: return 7\nreturn 8",
+        }.items():
+            f = compile_piece(code)
+            if name == "nested":
+                f = f.bind_identifier(x="renamed")
+            model.append(f.definition(name))
+        model.append("""
+open AstichiLean
+example {S : Type} (m : Machine S) : rows m elem0 = filled0 m := rfl
+example {S : Type} (m : Machine S) : rows m elem1 = filled1 m := rfl
+example : (rows basic elem0 (fun _ => some (.int 7))).1 =
+    .error (.returned (.items [.int 1, .int 2])) := rfl
+example : (rows basic elem1 (fun _ => some (.int 99))).1 =
+    .error (.returned (.items [.int 2, .int 3])) := rfl
+def observe : Machine Locals := { basic with
+  closure := fun _ _ _ body s => match body s with
+    | (.error (.returned v), t) => (.ok v,t)
+    | _ => unknown "function" s
+  mapping := fun pairs => pureE (.items (pairs.map Prod.fst)) }
+def env : Locals := fun k => some (.int (if k = "renamed" then 22 else 11))
+example : (nested observe env).2 "fn" = some (.int 22) := rfl
+example : (nested observe env).1 = .error (.returned (.int 22)) := rfl
+example : (unpacked observe env).1 = .error (.returned (.items [.int 1])) := rfl
+example : (scalar observe env).1 = .error (.returned (.items [.tuple [.int 1]])) := rfl
+example : (badArity observe env).1 = .error (.unsupported "unpack arity") := rfl
+example : (repeated observe env).1 = .error (.returned (.items [.int 2])) := rfl
+def counted (initial : Bool) : Machine Nat where
+  readVar := fun _ => pureE (.obj 1)
+  writeVar := fun _ _ => unknown "store"
+  truth := fun _ n => (.ok (if n = 0 then initial else !initial),n+1)
+  binary := fun _ _ _ => unknown "binary"
+example : condOr (counted true) 0 = (.error (.returned (.int 7)),1) := rfl
+example : condOr (counted false) 0 = (.error (.returned (.int 7)),2) := rfl
+example : condAnd (counted false) 0 = (.error (.returned (.int 8)),1) := rfl
+""")
+        p = subprocess.run(
+            ["lean", "-DwarningAsError=true", "--stdin"],
+            input="\n\n".join(model),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)

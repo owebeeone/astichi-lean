@@ -19,6 +19,7 @@ from astichi_lean import compile_fragment, prelude
 from factory import factory_module
 from guard import guard_module
 from graph import proof_module
+from scope import scope_module
 
 
 def composables(base: Path, *, verify_insertion=False):
@@ -81,19 +82,29 @@ def check(directory: Path, module: str, code: str, replay: bool = False) -> None
         )
 
 
+def save_proof(destination: Path, module: str) -> None:
+    """Exclusive creation also protects hard links, symlinks and source files."""
+    with destination.open("x", encoding="utf-8") as output:
+        output.write(module)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path, help="Lifecycle's lifecycle_base.yidl")
     parser.add_argument(
-        "--cycle-output", type=Path, help="Save the standalone traversal proof"
+        "--cycle-output",
+        type=Path,
+        help="Save to a new file after all checks (default: temporary only)",
     )
     parser.add_argument(
         "--exercise",
         action="store_true",
-        help="Execute the trusted Python fixture and check proof mutations",
+        help="Execute the trusted Python fixture and check proof mutations (default: off)",
     )
     parser.add_argument(
-        "--replay", action="store_true", help="Replay each module with leanchecker"
+        "--replay",
+        action="store_true",
+        help="Replay each module with leanchecker (default: off)",
     )
     args = parser.parse_args()
     pieces = composables(args.base, verify_insertion=args.exercise)
@@ -101,6 +112,7 @@ def main() -> None:
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
         check(directory, "Survey", survey(trees), args.replay)
+        check(directory, "Scope", scope_module(), args.replay)
         check(
             directory,
             "Factory",
@@ -125,14 +137,17 @@ def main() -> None:
         )
         module = proof_module(graph, bindings)
         check(directory, "Cycle", module, args.replay)
-        if args.cycle_output:
-            args.cycle_output.write_text(module, encoding="utf-8")
         if args.exercise:
             from lifecycle_checks import compare, mutations, renamed
 
             compare(directory, graph)
             check(directory, "Renamed", renamed(graph, bindings), args.replay)
             mutations(directory, graph, bindings)
+        if args.cycle_output:
+            try:
+                save_proof(args.cycle_output, module)
+            except FileExistsError:
+                parser.error("output already exists, choose a new path")
 
 
 if __name__ == "__main__":

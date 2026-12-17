@@ -138,6 +138,19 @@ def mutations(directory: Path, tree, bindings):
         ("visit(field.field_id, [field.field_id])", "pass"),
         ("diagnostic_count += 1", "diagnostic_count += 0"),
         ("if diagnostic_count:", "if False:"),
+        ("visit(provider_id,", "visit(field.field_id,"),
+        ("visit(field.field_id,", "visit(field,"),
+        ("field_id in visited", "'here' in visited"),
+        ("[*path, provider_id]", "[]"),
+        ("path.index(field_id)", "[].index(field_id)"),
+        ("cycle_found or field_id", "False or field_id"),
+        ("cycle_found = True", "cycle_found = True\n            raise RuntimeError()"),
+        ("nonlocal diagnostic_count\n        ", ""),
+        (
+            "diagnostic_count += 1",
+            "diagnostic_count += 1\n        diagnostic_count = 0",
+        ),
+        ("diagnostic_count = 0", "diagnostic_count = 1"),
     ]
     for before, after in changes:
         if src.count(before) != 1:
@@ -146,12 +159,12 @@ def mutations(directory: Path, tree, bindings):
         module = proof_module(mutated, bindings)
         (directory / "Fault.lean").write_text(module)
         result = subprocess.run(
-            ["lean", "-DwarningAsError=true", "Fault.lean"],
+            ["lean", "Fault.lean"],
             cwd=directory,
             capture_output=True,
             text=True,
         )
-        first = next((s for s in result.stdout.splitlines() if "error" in s), "")
+        first = next((s for s in result.stdout.splitlines() if ": error" in s), "")
         if (
             result.returncode == 0
             or not first.startswith("Fault.lean:")
