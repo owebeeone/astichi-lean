@@ -64,7 +64,7 @@ class Lower:
     def local(self, name: str) -> str | ir.Node:
         return self.imports.get(name, identifier(name))
 
-    def fragment(self, nodes: list[ast.stmt]) -> ir.Node:
+    def fragment(self, nodes: list[ast.stmt], *, local_scope: bool = False) -> ir.Node:
         """An argument carrier is a fragment shape, never an executable call."""
         match nodes:
             case [
@@ -74,24 +74,36 @@ class Lower:
 
         # Direct declarations apply to the entire projected scope, including
         # uses before the marker. Nested declaration sites stay unsupported.
+        seen = set(self.imports)
         for node in nodes:
             if isinstance(node, ast.Expr) and (
                 entry := boundary(node.value, "astichi_import")
             ):
                 name, ref = entry
-                if name in self.imports:
+                if name in seen:
                     return self.unknown(node, f"duplicate import {name}")
-                self.imports[name] = ref
+                seen.add(name)
+                # Astichi's shell rename rewrites authored names, including
+                # comprehension targets. Inside a function or class a local
+                # import supplies insertions but leaves authored names alone.
+                if not local_scope:
+                    self.imports[name] = ref
         statements = []
         for node in nodes:
             if isinstance(node, ast.Expr) and (
                 entry := boundary(node.value, "astichi_import")
             ):
-                statements.append(ir.ImportName(*entry))
+                statements.append(
+                    ir.ImportName(
+                        *entry,
+                        getattr(node, "lineno", 1),
+                        getattr(node, "col_offset", 0) + 1,
+                    )
+                )
             elif isinstance(node, ast.Expr) and (
                 name := marker(node.value, "astichi_export")
             ):
-                if name in self.imports:
+                if name in seen:
                     return self.unknown(node, f"conflicting import and export {name}")
                 statements.append(ir.ExportName(name))
             else:
@@ -276,23 +288,19 @@ class Lower:
                     for x in targets
                 ):
                     return self.unknown(n, "unsupported comprehension target")
-                names = tuple(x.id for x in targets)
-                inner = Lower(self.origin)
-                inner.imports = {
-                    k: v for k, v in self.imports.items() if k not in names
-                }
+                names = tuple(self.local(x.id) for x in targets)
                 mapping = isinstance(n, ast.DictComp)
                 value = (
-                    ir.Pair(inner.expr(n.key), inner.expr(n.value))
+                    ir.Pair(self.expr(n.key), self.expr(n.value))
                     if mapping
-                    else inner.expr(n.elt)
+                    else self.expr(n.elt)
                 )
                 return ir.Comprehension(
                     "map" if mapping else "generator",
                     isinstance(gen.target, ast.Tuple),
                     names,
                     self.expr(gen.iter),
-                    tuple(map(inner.expr, gen.ifs)),
+                    tuple(map(self.expr, gen.ifs)),
                     value,
                 )
             case ast.Constant(value=v) if type(v) in (str, int, bool, type(None)):
@@ -317,13 +325,11 @@ class Lower:
             ):
                 if not isinstance(identifier(name), str):
                     return self.unknown(n, "parameterized comprehension target")
-                inner = Lower(self.origin)
-                inner.imports = {k: v for k, v in self.imports.items() if k != name}
                 return ir.Collect(
-                    name,
+                    self.local(name),
                     self.expr(source),
-                    tuple(map(inner.expr, checks)),
-                    inner.expr(elt),
+                    tuple(map(self.expr, checks)),
+                    self.expr(elt),
                 )
             case ast.UnaryOp(op=ast.Not(), operand=v):
                 return ir.Negate(self.expr(v))
@@ -410,7 +416,12 @@ class Lower:
             else:
                 keywords.append(ir.Keyword(identifier(kw.arg), self.expr(kw.value)))
         imports = (
-            tuple(ir.ImportName(k, v) for k, v in self.imports.items())
+            tuple(
+                ir.ImportName(
+                    k, v, getattr(n, "lineno", 1), getattr(n, "col_offset", 0) + 1
+                )
+                for k, v in self.imports.items()
+            )
             if payload
             else ()
         )

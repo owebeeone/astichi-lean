@@ -47,11 +47,43 @@ def map_children(node: ir.Node, fn: Callable[[ir.Node], ir.Node]) -> ir.Node:
     return replace(node, **updates) if updates else node
 
 
-def row_names(row: ir.Collect | ir.Comprehension):
-    return (row.name,) if isinstance(row, ir.Collect) else row.names
+def scope_issues(
+    node: ir.Node, bindings: dict[str, ir.Node], origin: str, path: tuple[str, ...] = ()
+) -> Iterator[ir.Issue]:
+    """Two independent renames of one import need the client's resolution."""
+    if isinstance(node, ir.Unknown):
+        yield replace(node.issue, path=path)
+    if isinstance(node, ir.Part):
+        origin = node.origin
+        if node.via:
+            path = (*path, node.via)
+    elif isinstance(node, ir.Port):
+        path = (*path, node.hole.name)
+    elif isinstance(node, (ir.Block, ir.Arguments)):
+        entries = node.statements if isinstance(node, ir.Block) else node.imports
+        for entry in entries:
+            if not isinstance(entry, ir.ImportName):
+                continue
+            name = entry.source
+            ref = entry.name
+            if isinstance(ref, ir.Part):
+                ref = ref.body
+            if isinstance(ref, str):
+                ref = ir.BoundName(ref)
+            if name in bindings and bindings[name] != ref:
+                yield ir.Issue(
+                    origin,
+                    entry.line,
+                    entry.column,
+                    f"conflicting nested bindings for {name!r}, use the materialized tree",
+                    path,
+                )
+            bindings = bindings | {name: ref}
+    for child in children(node):
+        yield from scope_issues(child, bindings, origin, path)
 
 
-def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
+def supplies_of(owner: ir.Node | None, outer: dict[str, ir.Node]) -> dict[str, ir.Node]:
     if isinstance(owner, ir.Block):
         declarations = owner.statements
     elif isinstance(owner, ir.Arguments):
@@ -61,7 +93,10 @@ def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
     supplies = {}
     for declaration in declarations:
         if isinstance(declaration, ir.ExportName):
-            supplies[declaration.name] = ir.BoundName(declaration.name)
+            # An export supplies a direct import. The surrounding assembly
+            # can still rename that demand, even across a same-name export.
+            key = declaration.name
+            supplies[key] = outer.get(key, ir.OuterName(key))
         elif isinstance(declaration, ir.ImportName):
             ref = declaration.name
             supplies[declaration.source] = (
@@ -75,7 +110,7 @@ def in_scope(
     part: ir.Part, owner: ir.Node | None, outer: dict[str, ir.Node]
 ) -> ir.Part:
     """Explicit outer reads see ancestors. Imports still need a direct supplier."""
-    supplies = supplies_of(owner)
+    supplies = supplies_of(owner, outer)
     visible = outer | supplies
 
     def link(node: ir.Node) -> ir.Node:
@@ -92,25 +127,32 @@ def in_scope(
 
     body = link(part.body)
 
-    def relink(node: ir.Node) -> ir.Node:
+    def relink(node: ir.Node, site: ir.Node) -> ir.Node:
         if isinstance(node, ir.Part):
-            return in_scope(node, body, visible)
-        return map_children(node, relink)
+            return in_scope(node, site, visible)
+        site = enclosing_scope(site, node)
+        return map_children(node, lambda child: relink(child, site))
 
-    return replace(part, body=relink(body))
+    return replace(part, body=relink(body, body))
 
 
-def enclosing_scope(owner: ir.Node | None, body: ir.Node) -> ir.Node:
-    """Intermediate insertions inherit visible supplies, with local precedence."""
-    if not isinstance(owner, (ir.Block, ir.Arguments)) or owner is body:
-        return body
-    inherited = owner.statements if isinstance(owner, ir.Block) else owner.imports
-    local = (
-        body.statements
-        if isinstance(body, ir.Block)
-        else body.imports if isinstance(body, ir.Arguments) else ()
-    )
-    return ir.Block((*inherited, *local))
+def enclosing_scope(owner: ir.Node | None, node: ir.Node) -> ir.Node | None:
+    """Use the same declaration site when filling and revisiting a filled part."""
+    if (
+        not isinstance(node, ir.Block)
+        or node is owner
+        or not any(
+            isinstance(s, (ir.ExportName, ir.ImportName)) for s in node.statements
+        )
+    ):
+        return owner
+    if isinstance(owner, ir.Block):
+        inherited = owner.statements
+    elif isinstance(owner, ir.Arguments):
+        inherited = owner.imports
+    else:
+        return node
+    return ir.Block((*inherited, *node.statements))
 
 
 def transform(
@@ -123,25 +165,10 @@ def transform(
     if outer is None:
         outer = {}
     if isinstance(node, ir.Part):
-        outer = outer | supplies_of(owner)
+        outer = outer | supplies_of(owner, outer)
         owner = node.body
-    elif isinstance(node, ir.Block) and any(
-        isinstance(s, (ir.ExportName, ir.ImportName)) for s in node.statements
-    ):
+    else:
         owner = enclosing_scope(owner, node)
-    if isinstance(node, (ir.Collect, ir.Comprehension)):
-        # Astichi renames a row target together with a declaration in this
-        # part. Only those declarations need masking. A row alone must not
-        # fix a free outer read that a later enclosing insertion may rename.
-        local = supplies_of(owner)
-        masks = tuple(ir.ExportName(k) for k in row_names(node) if k in local)
-        row = enclosing_scope(owner, ir.Block(masks)) if masks else owner
-        return replace(
-            node,
-            source=transform(node.source, name, part, owner, outer),
-            filters=tuple(transform(t, name, part, row, outer) for t in node.filters),
-            value=transform(node.value, name, part, row, outer),
-        )
     if isinstance(node, ir.Port) and node.hole.name == name:
         if part is None:
             if node.fallback is None or node.inserted:
@@ -195,11 +222,7 @@ class Fragment:
 
     @property
     def issues(self) -> tuple[ir.Issue, ...]:
-        return tuple(
-            replace(node.issue, path=path)
-            for node, path in walk(self.root)
-            if isinstance(node, ir.Unknown)
-        )
+        return tuple(scope_issues(self.root, {}, self.root.origin))
 
     @property
     def closed(self) -> bool:
@@ -344,7 +367,7 @@ def compile_fragment(
         )
         if len(matches) != 1:
             raise ValueError(f"expected exactly one definition of {function!r}")
-        body = lower.fragment(matches[0].body)
+        body = declarations.project_body(lower, source.body, matches[0])
         origin += f".{function}"
     elif isinstance(source, ast.Expression):
         body = lower.expr(source.body)

@@ -127,17 +127,29 @@ index against the one in a materialized dispatch branch.
 
 String inputs are statement blocks except when filling an expression hole.
 Use `ast.parse(text, mode="eval")` to compile a standalone expression.
-Keep block and argument hole names unique. A direct `astichi_import(x)`
-threads the same identifier through reads and writes. An enclosing
-`astichi_export(x)` can supply that import. Use `outer_bind=True` for a
-same-name outer reference. Payload-local imports use
-`__astichi_ph_0__=astichi_import(x)` and contribute no runtime argument.
-When a binding lives outside the tree, pass it explicitly. Bind separate
-instances before insertion if they need different names. The client still
-owns hygienic renaming and any wiring across sibling scopes. Free imports
-flow into nested declarations. If a nested definition rebinds an inherited
-import, use its materialized tree instead. The source interface reports the
-ambiguous scope as unsupported.
+Keep block and argument hole names unique. At module level a direct
+`astichi_import(x)` threads the same identifier through authored reads,
+writes and comprehension targets, including free uses in nested definitions.
+An import declared inside a function or class supplies inserted fragments
+while ordinary Python names authored there keep their spelling. Selecting
+a function body with `function=` retains this distinction. Argument payloads
+declare imports with `__astichi_ph_0__=astichi_import(x)`. The directive
+contributes no Python call argument.
+
+Use `outer_bind=True` for a same-name outer reference. An enclosing
+`astichi_export(x)` can supply a direct import. This closes the import hole
+but leaves the external spelling as a Lean name argument until an enclosing
+import resolves it. For a standalone export and reader, apply the composed
+term as `shared m "x"`. A further enclosing rename can reach the reader
+without renaming the exporting fragment's own assignment to `x`.
+
+The client owns hygienic renaming and wiring across siblings. Bind separate
+siblings before insertion if they need different names. For a nested
+definition rebinding an inherited import, or two nested fragments supplying
+incompatible bindings for one import, use the materialized tree. The
+source interface reports these conflicts as unsupported. An open import
+and an independently fixed name can become compatible after matching
+`.bind_identifier` calls.
 
 ### Plugging independently generated terms
 
@@ -173,13 +185,12 @@ the row's local `x`. After filling this hole with a free outer read, pass
 `"x"` to the filled term for the same result. An ordinary unbound
 `astichi_pass(x)` still needs a supplier such as `.bind_identifier(x="x")`.
 
-Scope depends on which fragment declares the name. If the comprehension's
-own fragment imports `x`, the row masks that import for an insertion into
-the filter or result. Astichi renames the row target along with the import.
-If the import belongs to an enclosing fragment instead, the intermediate
-row keeps its spelling and the inserted outer read can still receive
-`"renamed"`. A separate import in an argument payload remains visible
-through rows that bind other names.
+If a module-level import renames a host row to `"renamed"`, supply
+`fun row => checkX.operand row "renamed"` to read that row. An inserted
+comprehension with its own target `x` keeps its separate key. Conversely,
+a function-local import can supply `"renamed"` to a child while the row
+itself remains `"x"`. A separate import in an argument payload remains
+visible through rows that bind other names.
 The same extra machine argument applies to call arguments and element
 lists used there. Identifier and external value parameters stay constant.
 See the [scope comparisons](examples/scope.py) for working applications.

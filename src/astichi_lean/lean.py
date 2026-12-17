@@ -110,8 +110,8 @@ def literal(v: object) -> str:
     raise ir.Unsupported("invalid literal")
 
 
-def strings(names: tuple[str, ...]) -> str:
-    return "[" + ", ".join(map(quote, names)) + "]"
+def strings(names: tuple[str | ir.Node, ...]) -> str:
+    return "[" + ", ".join(map(name_term, names)) + "]"
 
 
 def expanded(entries: tuple[ir.Node, ...]) -> str:
@@ -310,7 +310,9 @@ def term(n: ir.Node) -> str:
             projection = f"(bindE {term(value)} (fun v => pureE [v]))"
             for check in reversed(checks):
                 projection = condition(check, projection, "(pureE [])")
-            return f"(collect _m {quote(k)} {term(source)} (fun _m => {projection}))"
+            return (
+                f"(collect _m {name_term(k)} {term(source)} (fun _m => {projection}))"
+            )
         case ir.Break():
             return "(stop .broke)"
         case ir.Continue():

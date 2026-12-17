@@ -110,8 +110,9 @@ class CallComposition(unittest.TestCase):
         self.assertEqual(assembled.holes, (ImportedName("shared"),))
         local = fragment("astichi_import(x)\nreturn [x for x in x]")
         rendered = local.bind_identifier(x="values").definition()
-        self.assertIn('readVar "x"', rendered)
-        self.assertIn('readVar "values"', rendered)
+        self.assertIn('collect _m "values"', rendered)
+        self.assertEqual(rendered.count('readVar "values"'), 2)
+        self.assertNotIn('readVar "x"', rendered)
 
     def test_payload_local_import_is_metadata(self):
         payload = fragment(
@@ -214,7 +215,7 @@ theorem plugs (s : Locals) :
 theorem plain (s : Locals) :
     mixedCall model (mixed model) s = closedCall model s := by rfl
 example : (threaded model "other" state).1 = .error (.returned (.int 8)) := by rfl
-example : (shared model state).1 = .error (.returned (.int 5)) := by rfl
+example : (shared model "x" state).1 = .error (.returned (.int 5)) := by rfl
 example : (store model "x" state).1 = .error (.returned (.int 7)) := by rfl
 example : (fails model state).1 = .error (.raised (.text "stop")) := by rfl
 example : (fails model state).2 "ran" = some .nil := by rfl

@@ -67,6 +67,33 @@ def child_scope(
     return child
 
 
+def project_body(lower: Lower, nodes: list[ast.stmt], fn: ast.FunctionDef) -> ir.Node:
+    """Keep shell declarations when selecting a single function body."""
+    from .lower import boundary, marker
+
+    if fn.name == "astichi_elif":
+        return lower.fragment(fn.body)
+    shell = lower.fragment(
+        [
+            n
+            for n in nodes
+            if isinstance(n, ast.Expr)
+            and (
+                boundary(n.value, "astichi_import") or marker(n.value, "astichi_export")
+            )
+        ]
+    )
+    if not isinstance(shell, ir.Block):
+        return shell
+    inner = child_scope(lower, fn.name, fn.args, fn.body)
+    if inner is None:
+        return lower.unknown(fn, "shadowed boundary name")
+    body = inner.fragment(fn.body, local_scope=True)
+    if isinstance(body, ir.Block):
+        return ir.Block((*shell.statements, *body.statements))
+    return body
+
+
 def parameters(
     lower: Lower, args: ast.arguments, *, scope: Lower | None = None
 ) -> ir.Parameters:
@@ -118,7 +145,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
         return ir.Class(
             lower.local(n.name),
             tuple(map(lower.expr, n.bases)),
-            inner.fragment(n.body),
+            inner.fragment(n.body, local_scope=True),
             decorators,
         )
     if n.returns or n.type_comment:
@@ -132,7 +159,8 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     if n.args.vararg:
         inner.vararg = n.args.vararg.arg
     body = inner.fragment(
-        [line for line in n.body if not isinstance(line, ast.Nonlocal)]
+        [line for line in n.body if not isinstance(line, ast.Nonlocal)],
+        local_scope=True,
     )
     if not isinstance(body, ir.Block):
         return lower.unknown(n, "expected a function block")

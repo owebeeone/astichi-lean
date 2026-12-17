@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 28 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 29 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -149,6 +149,17 @@ carry the same rename across an inner comprehension. With positional
 and keyword calls respectively, both insertion orders return `[23, 23]`
 and `[[23], [23]]` on the example machine. Their independently emitted
 arguments require no additional name for the bound import.
+
+A host row renamed to `renamed` survives insertion of a second row named
+`x`. The two-element example returns `[[2,2],[3,3]]`. Function-local
+imports instead leave the target spelling alone. Whole-function and body
+checks both yield `[23,23]`. The fixture also checks dictionary and
+generator binders, an intervening export and a prefilled conditional
+clause. The conflict test rejects overlapping independent renames. In
+one such assembly with an outer `x="renamed"`, a middle `x="other"` and
+a leaf asking for the outer `x`, Astichi emitted `other + (renamed + 1)`.
+Resolving both reads to `other` would silently change their meaning.
+
 Hand-wired open terms require matching name arguments and the generated
 operand pair. The theorem does not cover mismatched manual arguments.
 

@@ -45,6 +45,30 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
                 result.definition()
 
+    def test_conflicting_ancestor_bindings(self):
+        outer = compile_piece("astichi_import(x)\nastichi_hole(mid)")
+        mid = compile_piece("astichi_import(x)\nreturn x+astichi_hole(b)", origin="mid")
+        other = mid.bind_identifier(x="other")
+        read = "astichi_pass(x,outer_bind=True)+1"
+        for value in (
+            outer.bind_identifier(x="renamed").fill("mid", other).fill("b", read),
+            outer.fill("mid", other.fill("b", read)).bind_identifier(x="renamed"),
+        ):
+            self.assertFalse(value.closed)
+            self.assertEqual(value.issues[0].path, ("mid",))
+            with self.assertRaisesRegex(Unsupported, "conflicting nested bindings"):
+                value.definition()
+        # An open host can still be completed with a matching rename.
+        matching = outer.fill("mid", other.fill("b", read)).bind_identifier(x="other")
+        self.assertTrue(matching.closed)
+        self.assertEqual(matching.definition().count('readVar "other"'), 2)
+        siblings = compile_piece("astichi_hole(a)\nastichi_hole(b)")
+        direct = compile_piece("astichi_import(x)\nreturn x")
+        siblings = siblings.fill("a", direct.bind_identifier(x="one")).fill(
+            "b", direct.bind_identifier(x="two")
+        )
+        self.assertTrue(siblings.closed)
+
     def test_reserved_sort_keyword(self):
         target = compile_piece("return sorted(astichi_hole(body),key=lambda v:v.rank)")
         with self.assertRaisesRegex(ValueError, "duplicate keyword"):

@@ -47,6 +47,10 @@ def scope_module():
     rows = astichi.compile("return [astichi_hole(body) for x in [1,2]]")
     opened = fragment(rows.tree)
     defs.append(opened.definition("openRows"))
+    shadow = astichi.compile(
+        "astichi_import(x)\nreturn [astichi_hole(body) for x in [1,2]]"
+    )
+    shadowed = fragment(shadow.tree)
     for offset in (0, 1):
         expr = astichi.compile(f"astichi_pass(x,outer_bind=True)+{offset}")
         match expr.tree.body:
@@ -61,10 +65,6 @@ def scope_module():
         equations.append(
             f'example {{S : Type}} (m : Machine S) : openRows m (fun row => rowValue{offset}.operand row "x") = rows{offset} m "x" := rfl'
         )
-        shadow = astichi.compile(
-            "astichi_import(x)\nreturn [astichi_hole(body) for x in [1,2]]"
-        )
-        shadowed = fragment(shadow.tree)
         actual = emitted(shadow, expr, x="renamed")
         compare(
             f"early{offset}",
@@ -78,7 +78,7 @@ def scope_module():
         )
         defs.append(shadowed.definition(f"openShadow{offset}"))
         equations.append(
-            f'example {{S : Type}} (m : Machine S) : openShadow{offset} m "renamed" (fun row => rowValue{offset}.operand row "x") = early{offset} m := rfl'
+            f'example {{S : Type}} (m : Machine S) : openShadow{offset} m "renamed" (fun row => rowValue{offset}.operand row "renamed") = early{offset} m := rfl'
         )
 
     pred = astichi.compile("if astichi_hole(body): return 7\nreturn 8")
@@ -120,22 +120,27 @@ def scope_module():
     # Compare open application and independent intermediate emission for
     # any binding. Check both assembly orders against the executable tree
     # for a concrete rename distinct from the source spelling.
-    def nested(label, mid_source, leaf, inner, application):
+    def nested(
+        label, mid_source, leaf, inner, application, *, host=imported, row=False
+    ):
+        parent = fragment(host.tree)
         mid = astichi.compile(mid_source)
         builder = astichi.build()
-        builder.add.Root(imported.bind_identifier(x="renamed"))
+        builder.add.Root(host.bind_identifier(x="renamed"))
         builder.add.Mid(mid)
         builder.add.Leaf(leaf)
         builder.Root.body.add.Mid()
         builder.Mid.b.add.Leaf()
         actual = fragment(builder.build().to_executable_ast())
-        middle = fragment(mid.tree)
+        middle = fragment(mid.tree.body[0].value if row else mid.tree)
         assembled = middle.fill("b", inner)
-        complete = named.fill("body", assembled)
-        bound = named.bind_identifier(x="renamed")
-        partial = named.fill("body", middle)
+        complete = parent.fill("body", assembled)
+        bound = parent.bind_identifier(x="renamed")
+        partial = parent.fill("body", middle)
+        supplied = f"fun r => {label}Part.operand r k" if row else f"{label}Part m k"
         defs.extend(
             [
+                parent.definition(label + "Host"),
                 middle.definition(label),
                 assembled.definition(label + "Part"),
                 complete.definition(label + "All"),
@@ -156,7 +161,7 @@ def scope_module():
         equations.extend(
             [
                 f"example {{S : Type}} (m : Machine S) (k : String) : {application} = {label}Part m k := rfl",
-                f"example {{S : Type}} (m : Machine S) (k : String) : openName m k ({label}Part m k) = {label}All m k := rfl",
+                f"example {{S : Type}} (m : Machine S) (k : String) : {label}Host m k ({supplied}) = {label}All m k := rfl",
                 f'example {{S : Type}} (m : Machine S) : {label}All m "renamed" = {label}Actual m := rfl',
             ]
         )
@@ -192,6 +197,111 @@ def scope_module():
         inner,
         "rowName m k (fun row => rowValue1.operand row k)",
     )
+
+    nested(
+        "throughExport",
+        "x=9\nastichi_export(x)\nreturn astichi_pass(x,outer_bind=True)+astichi_hole(b)",
+        leaf,
+        inner,
+        "throughExport m k (rowValue1.operand m k)",
+    )
+    demand = astichi.compile("astichi_import(x)\nreturn x")
+    defs.append(fragment(demand.tree).definition("directImport"))
+    nested(
+        "exportImport",
+        "x=9\nastichi_export(x)\nastichi_hole(b)",
+        demand,
+        fragment(demand.tree),
+        "exportImport m (directImport m k)",
+    )
+    nested(
+        "branchScope",
+        "def astichi_elif():\n    astichi_import(x)\n    if True: value=[astichi_hole(b) for y in [1,2]]",
+        leaf,
+        inner,
+        "branchScope m k (fun r => rowValue1.operand r k)",
+        host=astichi.compile(
+            "astichi_import(x)\nif False: pass\nelif astichi_elif(body): pass"
+        ),
+    )
+    nested(
+        "nestedRow",
+        "[astichi_hole(b) for x in [9,10]]",
+        leaf,
+        inner,
+        "nestedRow m (fun r => rowValue1.operand r k)",
+        host=shadow,
+        row=True,
+    )
+
+    # One explicit row rename must survive independent application, even
+    # through another row of the same source spelling.
+    expr = astichi.compile("[astichi_pass(x,outer_bind=True)+1 for x in [9]]")
+    element = fragment(expr.tree.body[0].value)
+    defs.append(element.definition("innerRow"))
+    local_fn = astichi.compile(
+        "def fn():\n    astichi_import(x)\n    return [astichi_hole(body) for x in [1,2]]"
+    )
+    for label, host, selected, child_expr, child_model, open_arg in (
+        ("hostRow", shadow, None, expr, element, "innerRow"),
+        (
+            "mappingRow",
+            astichi.compile(
+                "astichi_import(x)\nreturn {x:y+astichi_hole(body) for x,y in [(1,2)] if x}"
+            ),
+            None,
+            leaf,
+            inner,
+            "rowValue1",
+        ),
+        (
+            "generatorRow",
+            astichi.compile(
+                "astichi_import(x)\nreturn (astichi_hole(body) for x in [1,2] if x)"
+            ),
+            None,
+            leaf,
+            inner,
+            "rowValue1",
+        ),
+        (
+            "projectShellRow",
+            astichi.compile(
+                "astichi_import(x)\ndef fn(): return [astichi_hole(body) for x in [1,2]]"
+            ),
+            "fn",
+            leaf,
+            inner,
+            "rowValue1",
+        ),
+        ("localRow", local_fn, None, leaf, inner, "rowValue1"),
+        ("projectRow", local_fn, "fn", leaf, inner, "rowValue1"),
+    ):
+        builder = astichi.build()
+        builder.add.Root(host.bind_identifier(x="renamed"))
+        builder.add.Leaf(child_expr)
+        builder.Root.body.add.Leaf()
+        actual = fragment(builder.build().to_executable_ast(), function=selected)
+        model = fragment(host.tree, function=selected)
+        defs.extend(
+            [
+                model.definition(label + "Open"),
+                model.bind_identifier(x="renamed")
+                .fill("body", child_model)
+                .definition(label + "Early"),
+                model.fill("body", child_model)
+                .bind_identifier(x="renamed")
+                .definition(label + "Late"),
+                actual.definition(label + "Actual"),
+            ]
+        )
+        equations.extend(
+            [
+                f'example {{S : Type}} (m : Machine S) : {label}Open m "renamed" (fun r => {open_arg}.operand r "renamed") = {label}Actual m := rfl',
+                f"example {{S : Type}} (m : Machine S) : {label}Early m = {label}Actual m := rfl",
+                f"example {{S : Type}} (m : Machine S) : {label}Late m = {label}Actual m := rfl",
+            ]
+        )
 
     for label, call_src, argument, projection in (
         (
@@ -238,12 +348,25 @@ def scope_module():
     equations.append("""
 def scopeEnv : Locals := fun k => some (.int (if k = "renamed" then 22 else 11))
 def scopeMachine : Machine Locals := { basic with
+  closure := fun _ _ _ body s => match body s with
+    | (.error (.returned v), t) => (.ok v,t)
+    | _ => unknown "function" s
   invokeNamed := fun _ _ args => match args with
     | [("v",v)] => pureE v
     | _ => unknown "keyword"
   invoke := fun _ args => match args with
     | [.items [v]] => pureE v
     | _ => unknown "positional" }
+example : (throughExportLate basic scopeEnv).1 = .error (.returned (.int 45)) := rfl
+example : (exportImportLate basic scopeEnv).1 = .error (.returned (.int 22)) := rfl
+example : (exportImportPart basic "x" scopeEnv).1 = .error (.returned (.int 9)) := rfl
+example : (branchScopeLate basic scopeEnv).2 "value" = some (.items [.int 23,.int 23]) := rfl
+example : (hostRowLate basic scopeEnv).1 =
+    .error (.returned (.items [.items [.int 2],.items [.int 3]])) := rfl
+example : (nestedRowLate basic scopeEnv).1 =
+    .error (.returned (.items [.items [.int 2,.int 2],.items [.int 3,.int 3]])) := rfl
+example : (localRowLate scopeMachine scopeEnv).2 "fn" = some (.items [.int 23,.int 23]) := rfl
+example : (projectRowLate basic scopeEnv).1 = .error (.returned (.items [.int 23,.int 23])) := rfl
 example : (rowNamePart basic "renamed" scopeEnv).1 =
     .error (.returned (.items [.int 45,.int 45])) := rfl
 example : (byKeyOutside scopeMachine scopeEnv).1 =

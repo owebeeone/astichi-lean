@@ -93,6 +93,8 @@ class Local(Node):
 class ImportName(Node):
     source: str
     name: str | Node
+    line: int
+    column: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +228,7 @@ class While(Node):
 
 @dataclass(frozen=True, slots=True)
 class Collect(Node):
-    name: str
+    name: str | Node
     source: Node
     filters: tuple[Node, ...]
     value: Node
@@ -363,7 +365,7 @@ class Pair(Node):
 class Comprehension(Node):
     kind: str
     unpack: bool
-    names: tuple[str, ...]
+    names: tuple[str | Node, ...]
     source: Node
     filters: tuple[Node, ...]
     value: Node
