@@ -189,6 +189,13 @@ to preserve that behavior. With no supplier this marker also takes
 supplies a final Lean string. Use it once you know the effective name.
 For a chain `y` to `x` to `renamed`, the final string is `"renamed"`.
 
+Each assembly keeps its authored syntax. A single resolution phase links
+name occurrences, records what later fills can supply, checks binder
+conflicts and selects the call interpretation. It runs again on each
+new assembly. Use nodes from `fragment.root` for `project`. A projected
+statement block retains enclosing suppliers for future explicit reads
+without applying those substitutions to its ordinary names.
+
 Python's `.fill` links references to visible suppliers. Any free outer
 name left after filling still needs an argument, even when `.closed` is
 true. For example, if `middle` contains only a filled block that reads
@@ -333,9 +340,14 @@ and unsupported operations have distinct outcomes.
 - The loop model covers finite list iteration, break, continue, loop else,
   bounded while and single-generator list comprehensions. A while loop needs
   an explicit iteration budget. Exhaustion produces an unsupported outcome.
-  Keyed calls resolving to `sorted`, including calls renamed to that
-  spelling, assume the standard sorting function, pure total integer keys
-  and finite input lists. A rename to a different
+  Keyed calls resolving to `sorted` with a single direct attribute key
+  such as `lambda v: v.rank` assume the standard sorting function, pure
+  total integer keys and finite input lists. A local callee may be a
+  plain name or an explicit `astichi_pass` reference. Both use the same
+  resolved spelling. A shadowed shell import in a lambda is unsupported.
+  For a sort whose callee or key syntax is itself assembled from an
+  expression hole, use the materialized tree. An independent operand
+  carries computations and cannot communicate that syntax to the caller. A rename to a different
   callee uses ordinary lookup, lambda construction and call semantics.
   A keyed sort with a call hole takes an argument
   contribution. The specialized model requires exactly one positional

@@ -240,6 +240,7 @@ example {S : Type} (m : Machine S) (k : String) :
 
     check_wrappers(astichi, root, row, defs, equations, equal)
     check_carriers(astichi, row, defs, equations, equal)
+    check_projected_suppliers(astichi, root, host, defs, equations, equal)
     check_sorted(astichi, defs, equations, equal)
     check_signatures(astichi, root)
 
@@ -458,20 +459,75 @@ def check_overlap(astichi, target, source, row, label, defs, equations, equal):
                 raise AssertionError("accepted ambiguous carrier chain")
 
 
+def check_projected_suppliers(astichi, root, host, defs, equations, equal):
+    """A block resets ordinary names but retains explicit suppliers for future fills."""
+    leaf = astichi.compile("astichi_pass(x)+1")
+    child = compile_piece(leaf.tree.body[0].value)
+    defs.append(child.definition("projectRead"))
+    for label, prefix in (("insertedBody", ""), ("insertedBranch", "if True: ")):
+        middle = astichi.compile(prefix + "return astichi_hole(b)")
+        mid = compile_piece(middle.tree)
+        stage = host.fill("a", mid)
+        bound = stage.bind_identifier(x="renamed")
+
+        def select(piece):
+            block = piece.root.body.statements[1].inserted[0].body
+            return project(piece, block.statements[0].yes if prefix else block)
+
+        builder = astichi.build()
+        builder.add.Root(root.bind_identifier(x="renamed"))
+        builder.add.Middle(middle)
+        builder.add.Leaf(leaf)
+        builder.Root.a.add.Middle()
+        builder.Middle.b.add.Leaf()
+        tree = builder.build().to_executable_ast()
+        actual = compile_piece(tree.body[0].body[0] if prefix else tree.body[0])
+        defs.append(actual.definition(label + "Tree"))
+        defs.append(select(bound).definition(label + "Open"))
+        equal(f'{label}Open m (projectRead.operand m "renamed")', label + "Tree m")
+        for i, model in enumerate(
+            (
+                select(bound).fill("b", child),
+                select(bound.fill("b", child)),
+                select(stage).fill("b", child).bind_identifier(x="renamed"),
+                select(stage.fill("b", child)).bind_identifier(x="renamed"),
+            )
+        ):
+            if not model.closed:
+                raise AssertionError((model.holes, model.issues))
+            defs.append(model.definition(label + str(i)))
+            equal(label + str(i) + " m", label + "Tree m")
+        equations.append(
+            f"example : ({label}0 basic scopeEnv).1 = .error (.returned (.int 23)) := rfl"
+        )
+        plain = select(bound).fill("b", "x+1")
+        defs.append(plain.definition(label + "Plain"))
+        equations.append(
+            f"example : ({label}Plain basic scopeEnv).1 = .error (.returned (.int 12)) := rfl"
+        )
+
+
 def check_sorted(astichi, defs, equations, equal):
-    for label, source, destination in [
-        ("sort", "sorted", "renamed"),
-        ("reverseSort", "ordering", "sorted"),
+    for label, source, destination, flag in [
+        ("sort", "sorted", "renamed", None),
+        ("reverseSort", "ordering", "sorted", None),
+        ("passSort", "f", "sorted", ""),
+        ("explicitSort", "f", "sorted", ",outer_bind=True"),
+        ("serializedSort", "f", "sorted", ",bound=True"),
+        ("passCall", "sorted", "renamed", ""),
+        ("explicitCall", "sorted", "renamed", ",outer_bind=True"),
+        ("serializedCall", "sorted", "renamed", ",bound=True"),
     ]:
         marker = f"astichi_import({source})\n"
         root = astichi.compile(marker + "astichi_hole(a)")
         middle = astichi.compile(marker + "return astichi_hole(b)")
-        leaf = astichi.compile(f"{source}([], key=lambda v:v.rank)")
+        callee = source if flag is None else f"astichi_pass({source}{flag})"
+        leaf = astichi.compile(f"{callee}([], key=lambda v:v.rank)")
         names = {source: destination}
         builder = astichi.build()
         builder.add.Root(root.bind_identifier(**names))
         builder.add.Middle(middle)
-        builder.add.Leaf(leaf)
+        builder.add.Leaf(leaf.bind_identifier(**names) if flag == "" else leaf)
         builder.Root.a.add.Middle()
         builder.Middle.b.add.Leaf()
         actual = compile_piece(builder.build().to_executable_ast())
@@ -490,11 +546,15 @@ def check_sorted(astichi, defs, equations, equal):
             f'def {label}Names (n : String) := if n = "{source}" then "{destination}" else n'
         )
         staged = f'{label}Stage.inScope m "{destination}" {label}Names'
+        extra = "" if flag is None else f' "{destination}"'
         equal(
-            f'{label}Middle m "{destination}" ({label}Leaf.inScope m {label}Names)',
+            f'{label}Middle m "{destination}" ({label}Leaf.inScope m{extra} {label}Names)',
             staged,
         )
         equal(f'{label}Root m "{destination}" ({staged})', label + "Tree m")
+        if flag is not None:
+            expected = "reverseSortTree" if destination == "sorted" else "sortTree"
+            equal(label + "Tree m", expected + " m")
         for i, assembled in enumerate(orders(a, b, child, **names)):
             name = f"{label}Order{i}"
             defs.append(assembled.definition(name))

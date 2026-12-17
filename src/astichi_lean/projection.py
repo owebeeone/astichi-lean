@@ -4,29 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from . import ir
-from .fragment import Fragment, children, declarations_of
-
-
-def _enclosing(
-    current: ir.Node, target: ir.Node, scope: tuple[ir.Node, ...] = ()
-) -> tuple[ir.Node, ...] | None:
-    """Find the declarations in scope at the selected operation by identity."""
-    if current is target:
-        return scope
-    # A separately inserted statement shell has already linked outer
-    # reads. Its ordinary names use its own declarations.
-    if isinstance(current, ir.Part) and isinstance(current.body, (ir.Block, ir.Clause)):
-        scope = ()
-    scope += tuple(
-        item
-        for item in declarations_of(current)
-        if isinstance(item, (ir.ImportName, ir.ExportName))
-    )
-    for child in children(current):
-        nested = _enclosing(child, target, scope)
-        if nested is not None:
-            return nested
-    return None
+from .fragment import Fragment
 
 
 def project(
@@ -39,20 +17,21 @@ def project(
     """Use a block (or loop) in the existing IR. Never reparse or replace an operation."""
     if not isinstance(node, (ir.Block, ir.Loop)):
         raise TypeError("expected a block or a loop")
-    inherited = _enclosing(fragment.root, node)
-    if inherited is None:
+    site = fragment.resolution.sites.get(id(node))
+    if site is None:
         raise ValueError("projection outside the fragment")
     if start is not None or stop is not None:
         if not isinstance(node, ir.Block):
             raise ValueError("only a statement block can be sliced")
-        selected = node.statements[start:stop]
-        inherited += tuple(
-            item
-            for item in node.statements
-            if isinstance(item, (ir.ImportName, ir.ExportName)) and item not in selected
+        node = replace(node, statements=node.statements[start:stop])
+    if site.here:
+        if isinstance(node, ir.Loop):
+            node = ir.Block((node,))
+        # Keep the original directive order even when a slice omits some.
+        body = tuple(
+            n
+            for n in node.statements
+            if not isinstance(n, (ir.ImportName, ir.ExportName))
         )
-        node = ir.Block(selected)
-    if inherited:
-        statements = node.statements if isinstance(node, ir.Block) else (node,)
-        node = ir.Block((*inherited, *statements))
-    return Fragment(replace(fragment.root, body=node))
+        node = replace(node, statements=(*site.here, *body))
+    return Fragment(replace(fragment.root, body=node, enclosing=site.parents))

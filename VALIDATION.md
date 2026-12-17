@@ -210,6 +210,17 @@ still records the call. A duplicate lambda parameter introduced by
 substitution fails in every order. Seven more incorrect equations were
 rejected, bringing the total to 20 negative scope controls.
 
+The [single resolution phase](dev-docs/AstichiLeanNamePhase.md) extends
+the same fixture to 425 Lean examples. The added cases compare plain
+and explicit callees, including `outer_bind=True` and `bound=True`,
+against the executable tree and independent application in both rename
+directions. They also compare projection before and after filling the
+inserted body and a nested branch. With `x = 11` and `renamed = 22`,
+an explicit read plus one returns 23. An ordinary read plus one returns
+12. The diagnostic checks in [test_review.py](tests/test_review.py)
+cover lambda shadowing and the limit of splicing whole operands into a
+specialized call.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model

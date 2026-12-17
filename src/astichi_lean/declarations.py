@@ -43,29 +43,25 @@ class LocalNames(ast.NodeVisitor):
     visit_DictComp = visit_ListComp = visit_GeneratorExp = visit_SetComp = visit_Lambda
 
 
-def child_scope(
-    lower: Lower, name: str, args: ast.arguments | None, body: list[ast.stmt]
-):
+def scope_facts(node: ast.FunctionDef | ast.ClassDef | ast.Lambda) -> ir.ScopeFacts:
+    """Record the source binding sites without deciding their visibility."""
     from .lower import boundary
 
-    child = type(lower)(lower.origin + "." + name)
-    if lower.imports:
-        bound = LocalNames()
-        if args is not None:
-            bound.visit(args)
-        for line in body:
+    bound = LocalNames()
+    if not isinstance(node, ast.ClassDef):
+        bound.visit(node.args)
+    if not isinstance(node, ast.Lambda):
+        for line in node.body:
             bound.visit(line)
             if isinstance(line, ast.Expr) and (
                 entry := boundary(line.value, "astichi_import")
             ):
                 bound.names.add(entry[0])
-        # Only free references are safe to forward from a source snapshot.
-        # Collision handling needs the client's final hygienic names.
-        if bound.names.intersection(lower.imports):
-            return None
-        child.imports = lower.imports.copy()
-        child.carrier = lower.carrier
-    return child
+    return ir.ScopeFacts(
+        tuple(sorted(bound.names)),
+        getattr(node, "lineno", 1),
+        getattr(node, "col_offset", 0) + 1,
+    )
 
 
 def project_body(lower: Lower, nodes: list[ast.stmt], fn: ast.FunctionDef) -> ir.Node:
@@ -86,18 +82,16 @@ def project_body(lower: Lower, nodes: list[ast.stmt], fn: ast.FunctionDef) -> ir
     )
     if not isinstance(shell, ir.Block):
         return shell
-    inner = child_scope(lower, fn.name, fn.args, fn.body)
-    if inner is None:
-        return lower.unknown(fn, "shadowed boundary name")
+    inner = type(lower)(lower.origin + "." + fn.name)
+    if fn.args.vararg:
+        inner.vararg = fn.args.vararg.arg
     body = inner.fragment(fn.body, local_scope=True)
     if isinstance(body, ir.Block):
-        return ir.Block((*shell.statements, *body.statements))
+        return ir.Block((*shell.statements, *body.statements), scope_facts(fn))
     return body
 
 
-def parameters(
-    lower: Lower, args: ast.arguments, *, scope: Lower | None = None
-) -> ir.Parameters:
+def parameters(lower: Lower, args: ast.arguments) -> ir.Parameters:
     entries = []
     positional = [*args.posonlyargs, *args.args]
     defaults = [None] * (len(positional) - len(args.defaults)) + args.defaults
@@ -115,7 +109,7 @@ def parameters(
             entries.append(
                 ir.Parameter(
                     kind,
-                    (scope or lower).local(a.arg),
+                    lower.local(a.arg),
                     lower.expr(default) if default is not None else None,
                 )
             )
@@ -140,11 +134,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     if n.type_params:
         return lower.unknown(n, "type parameters")
     decorators = tuple(map(lower.expr, n.decorator_list))
-    inner = child_scope(
-        lower, n.name, n.args if isinstance(n, ast.FunctionDef) else None, n.body
-    )
-    if inner is None:
-        return lower.unknown(n, "shadowed boundary name")
+    inner = type(lower)(lower.origin + "." + n.name)
     if isinstance(n, ast.ClassDef):
         if n.keywords:
             return lower.unknown(n, "class keywords")
@@ -153,15 +143,14 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
             tuple(map(lower.expr, n.bases)),
             inner.fragment(n.body, local_scope=True),
             decorators,
+            scope_facts(n),
         )
     if n.returns or n.type_comment:
         return lower.unknown(n, "function annotation")
-    params = parameters(lower, n.args, scope=inner)
+    params = parameters(lower, n.args)
     captures = tuple(
         x for line in n.body if isinstance(line, ast.Nonlocal) for x in line.names
     )
-    if set(captures).intersection(inner.imports):
-        return lower.unknown(n, "renamed nonlocal capture")
     if n.args.vararg:
         inner.vararg = n.args.vararg.arg
     body = inner.fragment(
@@ -170,7 +159,7 @@ def declaration(lower: Lower, n: ast.FunctionDef | ast.ClassDef) -> ir.Node:
     )
     if not isinstance(body, ir.Block):
         return lower.unknown(n, "expected a function block")
-    return ir.Function(name, params, body, captures, decorators)
+    return ir.Function(name, params, body, captures, decorators, scope_facts(n))
 
 
 def contribution(lower: Lower, n: ast.FunctionDef) -> ir.Node:

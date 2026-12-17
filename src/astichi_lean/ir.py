@@ -96,7 +96,6 @@ class ImportName(Node):
     line: int
     column: int
     shell: bool = True
-    forwarded: bool = False
     carrier: bool = False
 
 
@@ -134,6 +133,8 @@ class Arguments(Node):
 class Invoke(Node):
     callee: Node
     arguments: Arguments
+    line: int = 1
+    column: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,8 +177,19 @@ class Conditional(Node):
 class Sorted(Node):
     rows: Node
     attribute: str
-    callee: Local
-    key_variable: Local
+
+
+@dataclass(frozen=True, slots=True)
+class NameCase(Node):
+    name: Node
+    spelling: str
+    yes: Node
+    no: Node
+
+
+@dataclass(frozen=True, slots=True)
+class ShellName(Node):
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +214,18 @@ class Raise(Node):
 
 
 @dataclass(frozen=True, slots=True)
+class ScopeFacts:
+    """Authored Python binders and source location, before assembly."""
+
+    names: tuple[str, ...]
+    line: int
+    column: int
+
+
+@dataclass(frozen=True, slots=True)
 class Block(Node):
     statements: tuple[Node, ...]
+    scope: ScopeFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,12 +262,20 @@ class Collect(Node):
 
 
 @dataclass(frozen=True, slots=True)
+class Frame(Node):
+    """A projection's enclosing statement shell, without executable code."""
+
+    declarations: tuple[ImportName | ExportName, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Part(Node):
     origin: str
     syntax: str
     body: Node
     order: int = 0
     via: str | None = None
+    enclosing: tuple[Frame, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,12 +330,14 @@ class Function(Node):
     body: Block
     captures: tuple[str, ...]
     decorators: tuple[Node, ...]
+    scope: ScopeFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Lambda(Node):
     parameters: Parameters
     body: Node
+    scope: ScopeFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +346,7 @@ class Class(Node):
     bases: tuple[Node, ...]
     body: Block
     decorators: tuple[Node, ...]
+    scope: ScopeFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +366,8 @@ class Handler(Node):
     body: Block
     name: str | None
     handler: Block
+    line: int = 1
+    column: int = 1
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,7 @@
-# Open findings after the name resolution review
+# Findings at the end of the previous name resolution review
+
+Historical baseline. See the [new phase](AstichiLeanNamePhase.md)
+for the response to these three findings.
 
 Both [Code](AstichiLeanResolution-ReviewCode-3.md) and
 [State](AstichiLeanResolution-ReviewState-3.md) withheld acceptance

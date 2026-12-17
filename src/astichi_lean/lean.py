@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from importlib.resources import files
 import re
 from . import ir
 from .arguments import lane
-from .fragment import Fragment, inline_names, map_children, walk
+from .fragment import Fragment
+from .tree import map_children, walk
 
 
 def prelude() -> str:
@@ -44,13 +44,6 @@ class RowPort(ir.Port):
     __slots__ = ()
 
 
-@dataclass(frozen=True, slots=True)
-class ShellName(ir.Node):
-    """An authored name in an independently emitted inline contribution."""
-
-    name: str
-
-
 def port_value(port: ir.Port) -> str:
     name = port_name(port.hole)
     return f"({name} _m)" if isinstance(port, RowPort) else name
@@ -59,7 +52,7 @@ def port_value(port: ir.Port) -> str:
 def row_holes(fragment: Fragment) -> set[ir.Hole]:
     return {
         port.hole
-        for row, _ in walk(fragment.root)
+        for row, _ in walk(fragment.resolution.ordinary)
         if isinstance(row, (ir.Collect, ir.Comprehension))
         for item in (*row.filters, row.value)
         for port, _ in walk(item)
@@ -250,7 +243,7 @@ def term(n: ir.Node) -> str:
             return f"(pureE {literal(v)})"
         case ir.OuterName(k):
             return "_outer_" + k
-        case ShellName(k):
+        case ir.ShellName(k):
             return f"(_names {quote(k)})"
         case ir.BoundName(k):
             return quote(k)
@@ -278,24 +271,10 @@ def term(n: ir.Node) -> str:
             return f"(Arguments.mk {pos} {kw})"
         case ir.Keyword(k, v):
             return f"({name_term(k)}, {term(v)})"
-        case ir.Sorted(rows, key, callee, variable) if callee.name != "sorted":
-            # A late rename can replace the builtin with an arbitrary callable.
-            # Preserve normal evaluation of the callee, arguments and lambda.
-            args = rows if isinstance(rows, ir.Arguments) else ir.Arguments((rows,), ())
-            params = ir.Parameters((ir.Parameter("positional", variable.name, None),))
-            function = ir.Lambda(params, ir.Access(variable, ir.Literal(key)))
-            call = ir.Invoke(
-                callee,
-                ir.Arguments(
-                    args.positional,
-                    (*args.keywords, ir.Keyword("key", function)),
-                    args.imports,
-                ),
+        case ir.NameCase(key, spelling, yes, no):
+            return (
+                f"(if {term(key)} = {quote(spelling)} then {term(yes)} else {term(no)})"
             )
-            if isinstance(callee.name, str):
-                return term(call)
-            builtin = ir.Sorted(rows, key, ir.Local("sorted"), variable)
-            return f'(if {name_term(callee.name)} = "sorted" then {term(builtin)} else {term(call)})'
         case ir.Sorted(ir.Arguments() as args, key) if any(
             isinstance(v, ir.Spread) for v in args.positional
         ):
@@ -362,9 +341,10 @@ def definition(fragment: Fragment, name: str) -> str:
 
     # Composition resolves names at their insertion sites. Any remaining
     # OuterName is a parameter, even deep inside an already filled part.
-    root = row_context(fragment.root) if scoped else fragment.root
+    resolved = fragment.resolution
+    root = row_context(resolved.ordinary) if scoped else resolved.ordinary
     args = []
-    for node, _ in walk(root):
+    for node in resolved.inputs:
         if isinstance(node, ir.OuterName):
             if not node.name.isascii() or not node.name.isidentifier():
                 raise ir.Unsupported("invalid outer parameter")
@@ -409,22 +389,12 @@ def definition(fragment: Fragment, name: str) -> str:
         for h in fragment.holes
         if isinstance(h, ir.ImportedName)
     )
-    resolved = inline_names(root)
-    value = term(resolved)
+    value = term(root)
     result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"
     if fragment.expression:
-        result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(resolved)}⟩"
-    if (
-        fragment.expression
-        or isinstance(root.body, (ir.Arguments, ir.Parameters))
-        or any(
-            isinstance(d, ir.ImportName) and d.shell and isinstance(d.name, ir.Port)
-            for d, _ in walk(root)
-        )
-    ):
-        # An independently emitted inline fragment has no enclosing shell yet.
-        # Abstract exactly the same name sites that fill() will instantiate.
-        scoped_root = inline_names(root, ShellName)
+        result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(root)}⟩"
+    if resolved.scoped is not None:
+        scoped_root = row_context(resolved.scoped) if scoped else resolved.scoped
         scoped_value = term(scoped_root)
         if fragment.expression:
             scoped_value = f"⟨{scoped_value}, {predicate(scoped_root)}⟩"

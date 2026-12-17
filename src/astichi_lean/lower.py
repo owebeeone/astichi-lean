@@ -59,44 +59,21 @@ class Lower:
     def __init__(self, origin: str):
         self.origin = origin
         self.vararg = None
-        self.imports: dict[str, str | ir.Node] = {}
-        self.carrier = False
 
-    def local(self, name: str) -> str | ir.Node:
-        # A carrier binds ordinary names at assembly time. Keep the raw
-        # spelling so that the read supplied via astichi_pass can differ.
-        if self.carrier:
-            return identifier(name)
-        return self.imports.get(name, identifier(name))
+    @staticmethod
+    def local(name: str) -> str | ir.Node:
+        return identifier(name)
 
     def fragment(
         self, nodes: list[ast.stmt], *, local_scope: bool = False, carrier: bool = False
     ) -> ir.Node:
         """An argument carrier is a fragment shape, never an executable call."""
-        if carrier:
-            self.carrier = True
         match nodes:
             case [
                 ast.Expr(value=ast.Call(func=ast.Name(id="astichi_funcargs")) as call)
             ]:
                 return self.payload(call)
 
-        # Direct declarations apply to the entire projected scope, including
-        # uses before the marker. Nested declaration sites stay unsupported.
-        seen = set(self.imports)
-        for node in nodes:
-            if isinstance(node, ast.Expr) and (
-                entry := boundary(node.value, "astichi_import")
-            ):
-                name, ref = entry
-                if name in seen:
-                    return self.unknown(node, f"duplicate import {name}")
-                seen.add(name)
-                # Astichi's shell rename rewrites authored names, including
-                # comprehension targets. Inside a function or class a local
-                # import supplies insertions but leaves authored names alone.
-                if not local_scope:
-                    self.imports[name] = ref
         statements = []
         for node in nodes:
             if isinstance(node, ast.Expr) and (
@@ -114,8 +91,6 @@ class Lower:
             elif isinstance(node, ast.Expr) and (
                 name := marker(node.value, "astichi_export")
             ):
-                if name in seen:
-                    return self.unknown(node, f"conflicting import and export {name}")
                 statements.append(ir.ExportName(name))
             else:
                 statements.append(self.statement(node))
@@ -157,11 +132,15 @@ class Lower:
                 orelse=[],
                 finalbody=[],
             ):
-                if "BaseException" in self.imports:
-                    return self.unknown(n, "renamable exception filter")
                 # ExceptHandler.name is a literal string. Astichi visits the
                 # Name nodes in the handler, but never rewrites this alias.
-                return ir.Handler(self.block(b), x, self.block(h))
+                return ir.Handler(
+                    self.block(b),
+                    x,
+                    self.block(h),
+                    getattr(n, "lineno", 1),
+                    getattr(n, "col_offset", 0) + 1,
+                )
             case ast.With(
                 items=[ast.withitem(context_expr=c, optional_vars=None)], body=b
             ):
@@ -254,11 +233,11 @@ class Lower:
             ):
                 return ir.Format(self.expr(v), "" if c == -1 else chr(c))
             case ast.Lambda(args=args, body=b):
-                inner = declarations.child_scope(self, "<lambda>", args, [])
-                if inner is None:
-                    return self.unknown(n, "shadowed boundary name")
+                inner = Lower(self.origin + ".<lambda>")
                 return ir.Lambda(
-                    declarations.parameters(self, args, scope=inner), inner.expr(b)
+                    declarations.parameters(self, args),
+                    inner.expr(b),
+                    declarations.scope_facts(n),
                 )
             case ast.Tuple(elts=items) | ast.List(elts=items) if isinstance(
                 n, ast.Tuple
@@ -382,7 +361,7 @@ class Lower:
         return self.unknown(n)
 
     def payload(self, call: ast.Call) -> ir.Node:
-        self.carrier = True
+        imports = []
         # Directive keywords belong to the payload scope and must never
         # become arguments of the runtime call.
         for kw in call.keywords:
@@ -393,11 +372,16 @@ class Lower:
             entry = boundary(kw.value, "astichi_import")
             if entry is None:
                 return self.unknown(kw, "unsupported payload directive")
-            name, ref = entry
-            if name in self.imports:
-                return self.unknown(kw, f"duplicate import {name}")
-            self.imports[name] = ref
-        return self.arguments(call, payload=True)
+            imports.append(
+                ir.ImportName(
+                    *entry,
+                    getattr(kw, "lineno", 1),
+                    getattr(kw, "col_offset", 0) + 1,
+                    carrier=True,
+                )
+            )
+        args = self.arguments(call, payload=True)
+        return ir.Arguments(args.positional, args.keywords, tuple(imports))
 
     def arguments(self, n: ast.Call, *, payload: bool = False) -> ir.Arguments:
         positional = []
@@ -426,21 +410,7 @@ class Lower:
                     keywords.append(self.unknown(kw, "unsupported keyword expansion"))
             else:
                 keywords.append(ir.Keyword(identifier(kw.arg), self.expr(kw.value)))
-        imports = (
-            tuple(
-                ir.ImportName(
-                    k,
-                    v,
-                    getattr(n, "lineno", 1),
-                    getattr(n, "col_offset", 0) + 1,
-                    carrier=True,
-                )
-                for k, v in self.imports.items()
-            )
-            if payload
-            else ()
-        )
-        return ir.Arguments(tuple(positional), tuple(keywords), imports)
+        return ir.Arguments(tuple(positional), tuple(keywords))
 
     def call(self, n: ast.Call) -> ir.Node:
         if h := marker(n, "astichi_hole"):
@@ -464,29 +434,6 @@ class Lower:
                 keywords=[ast.keyword(arg="external", value=ast.Name(id=x))],
             ):
                 return ir.Access(self.expr(obj), ir.Port(ir.External(x)))
-            case ast.Call(
-                func=ast.Name(id=callee_name),
-                args=[rows],
-                keywords=[
-                    ast.keyword(
-                        arg="key",
-                        value=ast.Lambda(
-                            args=args,
-                            body=ast.Attribute(value=ast.Name(id=name), attr=attr),
-                        ),
-                    )
-                ],
-            ):
-                if not callee_name.startswith("astichi_") and ast.unparse(args) == name:
-                    callee = ir.Local(self.local(callee_name))
-                    key_variable = ir.Local(self.local(name))
-                    if marker(rows, "astichi_hole") or isinstance(rows, ast.Starred):
-                        source = self.arguments(
-                            ast.Call(func=n.func, args=[rows], keywords=[])
-                        )
-                    else:
-                        source = self.expr(rows)
-                    return ir.Sorted(source, attr, callee, key_variable)
         if (
             isinstance(n.func, ast.Name)
             and n.func.id.startswith("astichi_")
@@ -494,4 +441,9 @@ class Lower:
             and n.func.attr.startswith("astichi_")
         ):
             return self.unknown(n, "unsupported Astichi marker")
-        return ir.Invoke(self.expr(n.func), self.arguments(n))
+        return ir.Invoke(
+            self.expr(n.func),
+            self.arguments(n),
+            getattr(n, "lineno", 1),
+            getattr(n, "col_offset", 0) + 1,
+        )

@@ -102,6 +102,34 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "unsupported Try"):
             compile_piece("try: raise error\nexcept ValueError as x: return 22").lean()
 
+    def test_key_lambda_shadowing_precedes_call_selection(self):
+        for callee in ("f", "sorted", "astichi_pass(f,outer_bind=True)"):
+            source = f"astichi_import(x)\nreturn {callee}([], key=lambda x:x.rank)"
+            clash = compile_piece(source).bind_identifier(x="renamed")
+            with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+                clash.definition()
+            clean = source.replace("lambda x:x.", "lambda v:v.")
+            compile_piece(clean).bind_identifier(x="renamed").definition()
+
+        renamed = compile_piece("astichi_import(f)\nreturn f([], key=lambda x:x.rank)")
+        with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
+            renamed.bind_identifier(f="x").definition()
+
+    def test_sort_cannot_acquire_syntax_from_an_operand(self):
+        for call, value in [
+            ("astichi_hole(a)([], key=lambda v:v.rank)", "sorted"),
+            ("sorted([], key=astichi_hole(a))", "lambda v:v.rank"),
+            ("sorted([], key=lambda v:astichi_hole(a))", "v.rank"),
+        ]:
+            piece = compile_piece("return " + call).fill("a", value)
+            with self.assertRaisesRegex(
+                Unsupported, "keyed sort crosses a syntax hole"
+            ):
+                piece.definition()
+        compile_piece("return astichi_hole(a)([], key=lambda v:v.rank)").fill(
+            "a", "f"
+        ).definition()
+
     def test_reserved_sort_keyword(self):
         target = compile_piece("return sorted(astichi_hole(body),key=lambda v:v.rank)")
         with self.assertRaisesRegex(ValueError, "duplicate keyword"):
