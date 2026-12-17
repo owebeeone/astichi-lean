@@ -314,6 +314,17 @@ class _Scope:
             isinstance(d, ir.ImportName) and d.shell and d.source == key
             for d in self.site.here
         )
+        # A substitution can reach through an undeclared wrapper. Sharing
+        # lexical storage requires an import at *each* intervening part.
+        # Keep the path down to the outermost contiguous import.
+        if supplier and len(owner) > 1:
+            for frame in reversed(self.site.parents):
+                if len(owner) == 1 or not any(
+                    isinstance(d, ir.ImportName) and d.source == key
+                    for d in frame.declarations
+                ):
+                    break
+                owner = owner[:-1]
         return ir.Binding(owner, target, key if supplier else None)
 
     def conflict(self, facts: ir.ScopeFacts) -> str | None:
@@ -340,12 +351,11 @@ class _Scope:
             elif d.source in inserted:
                 return "shadowed boundary name"
 
-        # A lexical import uses the host identity. This allows a writer
-        # and its host to share a slot, while still detecting an unrelated
-        # third part using that spelling. Explicit passes bypass hygiene.
+        # The first import shares its immediate parent's binding.
+        # Explicit passes bypass the lexical collision check.
         owners = {}
         for access in (*facts.reads, *facts.writes):
-            owner = () if access.supplier else access.owner
+            owner = access.owner[:-1] if access.supplier else access.owner
             owners.setdefault(standalone(access.name), set()).add(owner)
         for parameter in parameters:
             owners.setdefault(parameter, set()).add(())

@@ -1,6 +1,7 @@
 """Compare statement binding identities with real Astichi materialization."""
 
 import ast
+from itertools import permutations
 from textwrap import indent
 
 from astichi_lean import Unsupported, compile_fragment, project
@@ -153,11 +154,18 @@ example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) :=
     )
 
     def collision(
-        label, suite, code, expected, leaf=None, *, inline=False, valid=False
+        label,
+        suite,
+        code,
+        expected,
+        leaf=None,
+        *,
+        inline=False,
+        valid=False,
+        class_import=False,
     ):
-        root = astichi.compile(
-            "def fn():\n    astichi_import(x)\n" + indent(suite, "    ")
-        )
+        declaration = "" if class_import else "    astichi_import(x)\n"
+        root = astichi.compile("def fn():\n" + declaration + indent(suite, "    "))
         writer = astichi.compile(code)
         nested = "astichi_hole(b)" in code
         builder = astichi.build()
@@ -338,3 +346,75 @@ example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) :=
                 reject(select(model))
         for model in orders(target, compile_fragment("other=5\nz=" + use)):
             model.definition()
+
+    relay = "astichi_import(x,outer_bind=True)\n"
+    end = block + "\nreturn renamed"
+    collision("missingLink", end, "astichi_hole(b)", 22, relay + "x=5")
+    collision(
+        "sharedLink", end, relay + "astichi_hole(b)", 5, relay + "x=5", valid=True
+    )
+
+    conditional = (
+        "if False:\n    class C:\n        astichi_import(x)\n        astichi_hole(a)"
+    )
+    for expr, expected in (("x", NameError), ("other", 22)):
+        collision(
+            "classLocal" + expr,
+            conditional + "\nreturn renamed",
+            relay + "z=astichi_hole(b)",
+            expected,
+            expr,
+            inline=True,
+            valid=expected == 22,
+            class_import=True,
+        )
+
+    # The class and the competing writer are independent contributions.
+    # Every ordering must discharge the same binding check, even for a slice.
+    source = "def fn():\n" + indent(
+        conditional.replace("hole(a)", "hole(b)") + "\n" + block, "    "
+    )
+    root = astichi.compile(source)
+    writer = astichi.compile("renamed=5\nreturn astichi_pass(k)").bind_identifier(
+        k="renamed"
+    )
+    member = astichi.compile(relay + "z=x")
+    for dest, expected in (("renamed", 22), ("other", 5)):
+        builder = astichi.build()
+        builder.add.Host(root.bind_identifier(x=dest))
+        builder.add.Write(writer)
+        builder.add.Member(member)
+        builder.Host.a.add.Write()
+        builder.Host.b.add.Member()
+        tree = builder.build().to_executable_ast()
+        label = "classPair" + dest
+        defs.append(compile_fragment(tree, function="fn").definition(label))
+        equations.append(
+            f"example : ({label} basic identityEnv).1 = .error (.returned (.int {expected})) := rfl"
+        )
+        parts = {
+            "a": compile_fragment("renamed=5\nreturn astichi_pass(k)").bind_identifier(
+                k="renamed"
+            ),
+            "b": compile_fragment(member.tree),
+        }
+        for index, order in enumerate(permutations("xab")):
+            model = body(root)
+            for key in order:
+                model = (
+                    model.bind_identifier(x=dest)
+                    if key == "x"
+                    else model.fill(key, parts[key])
+                )
+            if dest == "renamed":
+                reject(model)
+                reject(project(model, model.root.body, start=-1))
+                reject(
+                    project(model, model.root.body.statements[0].yes.statements[0].body)
+                )
+            else:
+                name = f"classPairOrder{index}"
+                defs.append(model.definition(name))
+                equations.append(
+                    f"example : ({name} basic identityEnv).1 = .error (.returned (.int {expected})) := rfl"
+                )

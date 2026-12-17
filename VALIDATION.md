@@ -270,6 +270,13 @@ by a writer's own import and the effect of late substitution on inline
 expressions. All 541 Scope examples check. Lean rejects 47 deliberately
 wrong equations, and each installed wheel run passes 44 tests.
 
+[Binding remediation 3](dev-docs/AstichiLeanBindingIdentity-RemPlan-3.md)
+covers a class-local supplier in an unreachable branch and chains with
+an omitted intermediate import. One early diagnostic test assumed the
+writer was shared in both cases. The client's output shows why only the
+uninterrupted chain can use the host key in that example. Scope now has
+563 examples. Lean rejects all 51 deliberately wrong equations.
+
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).
 Both sides use the same lowerer and Lean semantics. These are model

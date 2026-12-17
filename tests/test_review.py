@@ -182,8 +182,16 @@ class ReviewTests(unittest.TestCase):
                 private.bind_identifier(x="renamed").definition()
             for marker in ("x", "x,bound=True", "x,outer_bind=True"):
                 public = part.fill("b", f"astichi_import({marker})\nx=1")
-                public.bind_identifier(x="renamed").definition()
+                with self.assertRaisesRegex(Unsupported, "private binding"):
+                    public.bind_identifier(x="renamed").definition()
             part.fill("b", "other=1\nz=other").bind_identifier(x="renamed").definition()
+
+        linked = top.fill("a", "astichi_import(x,outer_bind=True)\n" + wrapper)
+        branch = linked.root.body.statements[1].inserted[0].body.statements[1].yes
+        for part in (linked, project(linked, branch)):
+            for marker in ("x", "x,bound=True", "x,outer_bind=True"):
+                writer = part.fill("b", f"astichi_import({marker})\nx=1")
+                writer.bind_identifier(x="renamed").definition()
 
     def test_private_reads_and_bound_pass_have_distinct_provenance(self):
         source = "def fn():\n astichi_import(x)\n astichi_hole(a)\n return renamed"

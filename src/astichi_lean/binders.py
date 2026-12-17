@@ -84,8 +84,10 @@ def with_body(
                 # Astichi allocates names across the class header and body.
                 # Nested method bodies form separate function scopes.
                 writes.append(part.occurrence(name, lexical=False))
+                scope = part.scope.declare(directives(node.body))
+                local = replace(part, scope=scope)
                 for child in (*node.decorators, *node.bases, node.body):
-                    collect(child, part)
+                    collect(child, local)
                 return
             case ir.Function(name):
                 writes.append(part.occurrence(name, lexical=False))

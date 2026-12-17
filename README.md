@@ -167,6 +167,10 @@ with the same spelling in different fragments can refer to distinct names
 after Astichi allocates storage. The resolver conservatively rejects
 overlaps that lack a shared binding. Inline expressions, comprehension
 targets and class headers participate even in unreachable code.
+For an ordinary write to share the host's storage through a chain of
+blocks, forward the import through each intervening block. A wrapper
+without that import can preserve the spelling while Astichi allocates
+a private variable for the write.
 
 An inserted `astichi_import(x, outer_bind=True)`
 followed by `x = 1` writes through the host's binding for `x`. An ordinary
