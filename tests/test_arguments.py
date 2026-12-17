@@ -215,7 +215,7 @@ theorem plain (s : Locals) :
     mixedCall model (mixed model) s = closedCall model s := by rfl
 example : (threaded model "other" state).1 = .error (.returned (.int 8)) := by rfl
 example : (shared model state).1 = .error (.returned (.int 5)) := by rfl
-example : (store model state).1 = .error (.returned (.int 7)) := by rfl
+example : (store model "x" state).1 = .error (.returned (.int 7)) := by rfl
 example : (fails model state).1 = .error (.raised (.text "stop")) := by rfl
 example : (fails model state).2 "ran" = some .nil := by rfl
 example : (early model state).2 "ran" = none := by rfl

@@ -57,6 +57,56 @@ def scope_module():
         defs.append(element.definition(f"rowValue{offset}"))
         compare(f"rows{offset}", opened.fill("body", element), emitted(rows, expr))
         equations.append(
-            f"example {{S : Type}} (m : Machine S) : openRows m rowValue{offset} = rows{offset} m := rfl"
+            f'example {{S : Type}} (m : Machine S) : openRows m (fun row => rowValue{offset}.operand row "x") = rows{offset} m := rfl'
         )
+        shadow = astichi.compile(
+            "astichi_import(x)\nreturn [astichi_hole(body) for x in [1,2]]"
+        )
+        shadowed = fragment(shadow.tree)
+        actual = emitted(shadow, expr, x="renamed")
+        compare(
+            f"early{offset}",
+            shadowed.bind_identifier(x="renamed").fill("body", element),
+            actual,
+        )
+        compare(
+            f"late{offset}",
+            shadowed.fill("body", element).bind_identifier(x="renamed"),
+            actual,
+        )
+        defs.append(shadowed.definition(f"openShadow{offset}"))
+        equations.append(
+            f'example {{S : Type}} (m : Machine S) : openShadow{offset} m "renamed" (fun row => rowValue{offset}.operand row "x") = early{offset} m := rfl'
+        )
+
+    pred = astichi.compile("if astichi_hole(body): return 7\nreturn 8")
+    expr = astichi.compile("astichi_pass(x,outer_bind=True) or False")
+    test = fragment(expr.tree.body[0].value)
+    defs.extend([fragment(pred.tree).definition("openTest"), test.definition("checkX")])
+    compare("closedTest", fragment(pred.tree).fill("body", test), emitted(pred, expr))
+    equations.append(
+        'example {S : Type} (m : Machine S) : openTest m (checkX.operand m "x") = closedTest m := rfl'
+    )
+
+    imported = astichi.compile("astichi_import(x)\nastichi_hole(body)")
+    named = fragment(imported.tree)
+    defs.extend([named.definition("openName"), block.definition("readName")])
+    compare(
+        "closedName",
+        named.fill("body", block).bind_identifier(x="other"),
+        emitted(imported, child, x="other"),
+    )
+    equations.append(
+        'example {S : Type} (m : Machine S) : openName m "other" (readName m "other") = closedName m := rfl'
+    )
+
+    keyed = astichi.compile("return sorted(astichi_hole(body),key=lambda v:v.rank)")
+    values = astichi.compile("astichi_funcargs(xs)")
+    call, args = fragment(keyed.tree), fragment(values.tree)
+    defs.extend([call.definition("openSort"), args.definition("sortArgs")])
+    compare("closedSort", call.fill("body", args), emitted(keyed, values))
+    equations.append(
+        "example {S : Type} (m : Machine S) : openSort m (sortArgs m) = closedSort m := rfl"
+    )
+
     return "\n\n".join([*defs, "open AstichiLean", *equations])

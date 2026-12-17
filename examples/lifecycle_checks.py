@@ -151,6 +151,18 @@ def mutations(directory: Path, tree, bindings):
             "diagnostic_count += 1\n        diagnostic_count = 0",
         ),
         ("diagnostic_count = 0", "diagnostic_count = 1"),
+        (
+            "visiting.add(field_id)",
+            "if not cycle_found:\n            for field in factory_fields:\n                visited.add(field_id)\n        visiting.add(field_id)",
+        ),
+        (
+            "visiting.add(field_id)",
+            "visiting.add(field_id)\n        [visited.add(field_id) for item in factory_fields]",
+        ),
+        (
+            "cycle_found = True",
+            "cycle_found = True\n            if cycle_found: [].index(field_id)",
+        ),
     ]
     for before, after in changes:
         if src.count(before) != 1:

@@ -52,7 +52,7 @@ theorem pathStep (a : List Nat) (x y : Nat) :
 -- Inaccessible locals never alias another loop's cursor.
 -- The environment below is the proof client's API contract. The symbol
 -- "here" denotes this frame's argument, distinct from its loop cursor.
-def lookup (roots ancestors : List Nat) (x : Nat) (key : String) : Expr Frame :=
+def lookup (roots : Option (List Nat)) (ancestors : List Nat) (x : Nat) (key : String) : Expr Frame :=
   match key with
   | Role.vertex => pureE (.symbol "here")
   | Role.rootRow => fun s => match s.row with
@@ -61,8 +61,10 @@ def lookup (roots ancestors : List Nat) (x : Nat) (key : String) : Expr Frame :=
   | Role.cursor => fun s => match s.row with
     | some (Role.cursor,y) => (.ok (.obj y),s)
     | _ => unknown "unbound neighbor" s
-  | Role.roots => pureE (.items (roots.map Value.obj))
-  | Role.errorFlag => pureE (.bool false)
+  | Role.roots => match roots with
+    | some rows => pureE (.items (rows.map Value.obj))
+    | none => unknown "root list unavailable in callback"
+  | Role.errorFlag => fun s => (.ok (.bool s.halted.isSome),s)
   | Role.trail => pureE (.items (path ancestors x))
   | Role.witness | Role.message | Role.owner | Role.record | Role.seen | Role.stack
   | Role.edges | Role.result | Role.visit | "sorted" | Role.diagnostic
@@ -108,7 +110,7 @@ def invoke (next : Rec) (x : Nat) : Value → List Value → Expr Frame
   | .symbol "join", [_] => pureE (.text "")
   | _, _ => unknown "call"
 
-def machine (next : Rec) (g : Graph) (roots : List Nat) (x : Nat) (ancestors : List Nat)
+def machine (next : Rec) (g : Graph) (roots : Option (List Nat)) (x : Nat) (ancestors : List Nat)
     : Machine Frame where
   readVar := lookup roots ancestors x
   writeVar := store x
@@ -154,17 +156,17 @@ def finish (active : List Nat) : Result → Outcome
 def runVisit (g : Graph) : Nat → Rec
   | 0 => fun _ _ _ => .error none
   | fuel+1 => fun a x ds =>
-    let m := machine (runVisit g fuel) g [] x a
+    let m := machine (runVisit g fuel) g none x a
     finish a (callback m (frame a ds))
 
 def run (g : Graph) (nodes : List Nat) : Outcome :=
-  let m := machine (runVisit g (nodes.length + 1)) g nodes 0 []
+  let m := machine (runVisit g (nodes.length + 1)) g (some nodes) 0 []
   match finish [] (driver m (frame [] [])) with
   | .error e => .error e
   | .ok ds => .ok ds.reverse
 
 
-variable (next : Rec) (g : Graph) (roots : List Nat) (x : Nat)
+variable (next : Rec) (g : Graph) (roots : Option (List Nat)) (x : Nat)
 variable (parents : List Nat)
 local notation "M" => machine next g roots x parents
 
@@ -237,21 +239,21 @@ theorem tailCorrect (a ds : List Nat) :
   exact finishFrame _ _
 
 theorem one (a ds : List Nat) :
-    finish a (descend (machine next g [] x a) (frame a ds)) =
+    finish a (descend (machine next g none x a) (frame a ds)) =
     match scan (next (x::a)) (g x) ds with
     | .error e => .error e
     | .ok after => .ok (x::after) := by
-  let m := machine next g [] x a
+  let m := machine next g none x a
   change finish a (AstichiLean.seq
     (forEach m Role.cursor (innerIteration m) AstichiLean.skip ((g x).map Value.obj))
     (afterLoop m) (frame (x::a) ds)) = _
-  have h := loopCorrect next g [] x a Role.cursor (innerIteration m)
-    (x::a) (innerStep next g [] x a) (g x) ds
+  have h := loopCorrect next g none x a Role.cursor (innerIteration m)
+    (x::a) (innerStep next g none x a) (g x) ds
   unfold AstichiLean.seq bindE
   rw [h]
   cases scan (next (x::a)) (g x) ds with
   | error e => cases e <;> rfl
-  | ok after => exact tailCorrect next g [] x a a after
+  | ok after => exact tailCorrect next g none x a a after
 
 theorem entry (a ds : List Nat) :
     guardA M (frame a ds) =
@@ -282,10 +284,10 @@ theorem refinement (fuel : Nat) : runVisit g fuel = visit g fuel := by
   | succ n ih =>
     funext a u ds
     rw [runVisit,visit,ih]
-    let m := machine (visit g n) g [] u a
+    let m := machine (visit g n) g none u a
     change finish a (AstichiLean.seq (guardA m) (AstichiLean.seq (guardB m) (descend m)) (frame a ds)) = _
-    have ha := entry (visit g n) g [] u a a ds
-    have hb := backEdge (visit g n) g [] u a ds
+    have ha := entry (visit g n) g none u a a ds
+    have hb := backEdge (visit g n) g none u a ds
     unfold AstichiLean.seq bindE
     dsimp only
     rw [ha]
@@ -306,9 +308,9 @@ theorem driverRefinement (nodes : List Nat) :
   unfold run traverse
   rw [refinement]
   let step := visit g (nodes.length + 1)
-  let m := machine step g nodes 0 []
-  have h := loopCorrect step g nodes 0 [] Role.rootRow (outerIteration m)
-    [] (outerStep step g nodes 0 []) nodes []
+  let m := machine step g (some nodes) 0 []
+  have h := loopCorrect step g (some nodes) 0 [] Role.rootRow (outerIteration m)
+    [] (outerStep step g (some nodes) 0 []) nodes []
   have driverEq : driver m (frame [] []) = encode [] (scan (step []) nodes []) := h
   change (show Outcome from match finish [] (driver m (frame [] [])) with
     | .error e => .error e

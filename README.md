@@ -120,10 +120,10 @@ index against the one in a materialized dispatch branch.
 | `fragment.fallback(name)` | Select the authored default block. An explicit empty insertion replaces the default with a no-op. |
 | `fragment.bind(**values)` | Bind scalar externals to an integer, Boolean, string or `None`. |
 | `fragment.bind_identifier(**names)` | Supply Python identifiers for `name__astichi_arg__`, `astichi_import(name)` and value-form `astichi_pass(name)`. These become Lean strings. |
-| `fragment.issues`, `fragment.closed` | Inspect static limitations and check for unresolved holes or unsupported syntax. A closed fragment can still need a runtime helper contract. |
+| `fragment.issues`, `fragment.closed` | Inspect static limitations and check for unresolved holes or unsupported syntax. A closed fragment can still need outer names or a runtime helper contract. |
 | `fragment.structure()` | Inspectable JSON containing the syntax snapshot, insertions, bindings and unsupported nodes. This experimental representation is not a stable wire format. |
 | `fragment.definition(name)` | A Lean definition for a shared prelude. Unsupported syntax raises `Unsupported` with origin, location and insertion path. |
-| `prelude()`, `fragment.lean(name)` | Get the shared Lean semantics or a complete standalone file with one definition. Use fresh Lean identifiers for names. |
+| `prelude()`, `fragment.lean(name)` | Get the shared Lean semantics or a complete standalone file. Use fresh Lean identifiers for names. |
 
 String inputs are statement blocks except when filling an expression hole.
 Use `ast.parse(text, mode="eval")` to compile a standalone expression.
@@ -139,13 +139,32 @@ flow into nested declarations. If a nested definition rebinds an inherited
 import, use its materialized tree instead. The source interface reports the
 ambiguous scope as unsupported.
 
-A computation in a comprehension filter or result takes an additional
-machine argument. For example, the hole in
-`[astichi_hole(element) for x in xs]` takes `Machine S → Expr S`.
-Supply the child's definition itself so that it reads each row's `x`.
-The same convention applies to argument and element lists used there.
-Identifier and external value parameters stay constant. See the
-[scope comparisons](examples/scope.py).
+### Plugging independently generated terms
+
+For an expression named `checkX`, the generator emits a value computation
+`checkX` and a companion `checkX.operand` of type `Operand S`. Supply the
+companion at expression holes. Its `value` and `test` computations are two
+ways to evaluate the same syntax. Only the selected one runs. In
+`if x or False` a truthy `x` jumps immediately. In
+`return not (x or False)`, the inner expression returns `x` and the
+negation tests it again. A client constructing a pair by hand is responsible
+for the relationship between the two computations.
+
+A free `astichi_pass(x, outer_bind=True)` in a standalone contribution
+takes an explicit `_outer_x : String` parameter. Use the same name that
+the parent supplies. For example, if `openName` imports `x` and takes a
+block and `readName` returns that outer reference, the application is
+`openName m "other" (readName m "other")`. Independent argument choices
+require a binding agreement hypothesis. Python's `.fill` links the
+reference automatically, using its source name if no rename is supplied.
+
+A computation in a comprehension filter or result takes the current
+machine. The hole in `[astichi_hole(element) for x in xs]` has type
+`Machine S → Operand S`. Use `fun row => checkX.operand row "x"` to read
+the row's local `x`. That local takes precedence over an enclosing import.
+The same extra machine argument applies to call arguments and element
+lists used there. Identifier and external value parameters stay constant.
+See the [scope comparisons](examples/scope.py) for working applications.
 
 Signature holes accept `def astichi_params(...): pass` fragments of type
 `Parameters S`. A conditional target accepts `def astichi_elif(): ...`
@@ -202,7 +221,9 @@ and unsupported operations have distinct outcomes.
   bounded while and single-generator list comprehensions. A while loop needs
   an explicit iteration budget. Exhaustion produces an unsupported outcome.
   Keyed sorts assume the standard sorting function, pure total integer keys
-  and finite input lists.
+  and finite input lists. A keyed sort with a call hole takes an argument
+  contribution. The specialized model requires exactly one positional
+  input and no extra keywords.
 - A `Machine S` supplies the state and operations for a given client. The
   reference `basic` machine implements a limited scalar and list model.
   Object identity, mutation through aliases, helper functions and method

@@ -89,7 +89,7 @@ example : (chooseFallback basic none (env false)).1 = .error (.returned (.int 8)
 example : (emptyReplacement basic (env false)).1 = .error (.returned (.int 0)) := by rfl
 example : (failed basic (env false)).1 = .error (.raised (.text "inactive")) ∧
     (failed basic (env false)).2 "x" = some (.int 4) := by exact ⟨rfl, rfl⟩
-example : (twice basic (pureE (.int 3)) (env true)).1 = .error (.returned (.int 6)) := by rfl
+example : (twice basic ⟨pureE (.int 3), pureE true⟩ (env true)).1 = .error (.returned (.int 6)) := by rfl
 example : (missingHelper basic (env true)).1 = .error (.unsupported "unbound missing") := by rfl
 example : (countdown {basic with fuel := 4} (env true)).1 = .error (.returned (.int 0)) := by rfl
 example : (forever {basic with fuel := 2} (env true)).1 = .error (.unsupported "loop limit") := by rfl

@@ -47,6 +47,10 @@ def map_children(node: ir.Node, fn: Callable[[ir.Node], ir.Node]) -> ir.Node:
     return replace(node, **updates) if updates else node
 
 
+def row_names(row: ir.Collect | ir.Comprehension):
+    return (row.name,) if isinstance(row, ir.Collect) else row.names
+
+
 def in_scope(part: ir.Part, owner: ir.Node | None) -> ir.Part:
     """Share explicit boundary bindings at this insertion site only."""
     if isinstance(owner, ir.Block):
@@ -64,18 +68,24 @@ def in_scope(part: ir.Part, owner: ir.Node | None) -> ir.Part:
             supplies[declaration.source] = (
                 ir.BoundName(ref) if isinstance(ref, str) else ref
             )
-    if not supplies:
-        return part
 
-    def link(node: ir.Node) -> ir.Node:
+    def link(node: ir.Node, names=supplies) -> ir.Node:
+        if isinstance(node, (ir.Collect, ir.Comprehension)):
+            local = names | {key: ir.BoundName(key) for key in row_names(node)}
+            return replace(
+                node,
+                source=link(node.source, names),
+                filters=tuple(link(t, local) for t in node.filters),
+                value=link(node.value, local),
+            )
         if isinstance(node, ir.Part):
             # A nested insertion has its own boundary.
             return node
         if isinstance(node, ir.OuterName):
-            return supplies.get(node.name, node)
+            return names.get(node.name, ir.BoundName(node.name))
         if isinstance(node, ir.Port) and isinstance(node.hole, ir.ImportedName):
-            return supplies.get(node.hole.name, node)
-        return map_children(node, link)
+            return names.get(node.hole.name, node)
+        return map_children(node, lambda child: link(child, names))
 
     body = link(part.body)
 
@@ -99,6 +109,15 @@ def transform(
             owner = ir.Block(owner.statements + node.statements)
         else:
             owner = node
+    if isinstance(node, (ir.Collect, ir.Comprehension)):
+        inherited = owner.statements if isinstance(owner, ir.Block) else ()
+        row = ir.Block((*inherited, *(ir.ExportName(k) for k in row_names(node))))
+        return replace(
+            node,
+            source=transform(node.source, name, part, owner),
+            filters=tuple(transform(t, name, part, row) for t in node.filters),
+            value=transform(node.value, name, part, row),
+        )
     if isinstance(node, ir.Port) and node.hole.name == name:
         if part is None:
             if node.fallback is None or node.inserted:

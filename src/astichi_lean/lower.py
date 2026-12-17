@@ -452,6 +452,13 @@ class Lower:
                 ],
             ):
                 if ast.unparse(args) == name:
+                    if marker(rows, "astichi_hole") or isinstance(rows, ast.Starred):
+                        return ir.Sorted(
+                            self.arguments(
+                                ast.Call(func=n.func, args=[rows], keywords=[])
+                            ),
+                            attr,
+                        )
                     return ir.Sorted(self.expr(rows), attr)
         if (
             isinstance(n.func, ast.Name)

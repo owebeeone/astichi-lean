@@ -45,6 +45,12 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
                 result.definition()
 
+    def test_guard_growth(self):
+        code = (
+            "".join(" " * i + "if x or y:\n" for i in range(14)) + " " * 14 + "return 1"
+        )
+        self.assertLess(len(compile_piece(code).definition()), 5000)
+
     def test_exclusive_output(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
         try:
@@ -81,6 +87,25 @@ class ReviewTests(unittest.TestCase):
                 target.fill("body", child).definition(f"filled{n}"),
             ]
         for name, code in {
+            "unusedBoundary": "astichi_import(x,outer_bind=True)\npass",
+            "openCheck": "if astichi_hole(body): return 7\nreturn 8",
+            "asValue": "return not (x or False)",
+            "asTest": "if not (x or False): return 8\nreturn 7",
+            "parent": "astichi_import(x)\nastichi_hole(body)",
+            "child": "return astichi_pass(x,outer_bind=True)",
+            "openKey": "return sorted(astichi_hole(body),key=lambda v:v.rank)",
+        }.items():
+            model.append(compile_piece(code).definition(name))
+        expr = compile_piece(
+            ast.parse("astichi_pass(x,outer_bind=True) or False", mode="eval")
+        )
+        model.append(expr.definition("truthExpr"))
+        model.append(
+            compile_piece("if astichi_hole(body): return 7\nreturn 8")
+            .fill("body", expr)
+            .definition("closedCheck")
+        )
+        for name, code in {
             "nested": "astichi_import(x)\ndef fn(): return x\nreturn x",
             "unpacked": "return {x:x for (x,) in [(1,)]}",
             "scalar": "return {x:x for x in [(1,)]}",
@@ -95,11 +120,11 @@ class ReviewTests(unittest.TestCase):
             model.append(f.definition(name))
         model.append("""
 open AstichiLean
-example {S : Type} (m : Machine S) : rows m elem0 = filled0 m := rfl
-example {S : Type} (m : Machine S) : rows m elem1 = filled1 m := rfl
-example : (rows basic elem0 (fun _ => some (.int 7))).1 =
+example {S : Type} (m : Machine S) : rows m (fun row => elem0.operand row "x") = filled0 m := rfl
+example {S : Type} (m : Machine S) : rows m (fun row => elem1.operand row "x") = filled1 m := rfl
+example : (rows basic (fun row => elem0.operand row "x") (fun _ => some (.int 7))).1 =
     .error (.returned (.items [.int 1, .int 2])) := rfl
-example : (rows basic elem1 (fun _ => some (.int 99))).1 =
+example : (rows basic (fun row => elem1.operand row "x") (fun _ => some (.int 99))).1 =
     .error (.returned (.items [.int 2, .int 3])) := rfl
 def observe : Machine Locals := { basic with
   closure := fun _ _ _ body s => match body s with
@@ -118,6 +143,15 @@ def counted (initial : Bool) : Machine Nat where
   writeVar := fun _ _ => unknown "store"
   truth := fun _ n => (.ok (if n = 0 then initial else !initial),n+1)
   binary := fun _ _ _ => unknown "binary"
+example : openCheck (counted true) (truthExpr.operand (counted true) "x") 0 =
+    (.error (.returned (.int 7)),1) := rfl
+example {S : Type} (m : Machine S) :
+    openCheck m (truthExpr.operand m "x") = closedCheck m := rfl
+example : asValue (counted true) 0 = (.error (.returned (.bool true)),2) := rfl
+example : asTest (counted true) 0 = (.error (.returned (.int 7)),1) := rfl
+example : (parent basic "renamed" (child basic "renamed") env).1 =
+    .error (.returned (.int 22)) := rfl
+example : (openKey basic ⟨[], []⟩ env).1 = .error (.unsupported "sorted arguments") := rfl
 example : condOr (counted true) 0 = (.error (.returned (.int 7)),1) := rfl
 example : condOr (counted false) 0 = (.error (.returned (.int 7)),2) := rfl
 example : condAnd (counted false) 0 = (.error (.returned (.int 8)),1) := rfl

@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 26 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 27 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -66,14 +66,16 @@ records and compared its result with the generated Lean traversal on all
 It used forward and reverse ordering for each graph. All 1,062 runs agreed
 on the exact order or first cycle witness.
 
-Twenty-three isolated source mutations failed during the proof. They altered
+Twenty-six isolated source mutations failed during the proof. They altered
 the two record sort keys, two membership guards, publication order,
 recursive argument, stack cleanup, cycle flag, finished-set update,
 initialization, root visit, diagnostic counter or publication gate.
-Ten controls came from review. They include reading a root in place of a
+Thirteen controls came from review. They include reading a root in place of a
 neighbor, passing the record instead of its key, using a string in place of
 an ID, losing the recursive path or its lookup, skipping the cycle check,
 raising after setting the flag and breaking counter setup or capture.
+The second review added two attempts to access the root collection from
+the callback and one read of the flag immediately after setting it.
 Each changed program still translated. A failed proof indicates a broken
 argument and does not itself establish a counterexample.
 
@@ -94,7 +96,9 @@ the active ancestors with the requested vertex. Losing the path used to
 pass even when Python raised `ValueError` on a self-loop. The client now
 checks that the searched ID occurs on the path. The reporter setup checks
 counter initialization, capture and the position of the increment relative
-to delivery. A separate theorem tests entry after the cycle flag is set.
+to delivery. The driver has the actual root list. A visitor has no such input and
+rejects attempts to read it. The same frame sees the stored flag after
+a diagnostic. A separate theorem tests entry after the cycle flag is set.
 
 The chain to inspect is `refinement` (generated callback), `driverRefinement`
 (generated root loop) and `correct` (the verdict for every closed input).
@@ -129,6 +133,10 @@ independent evidence for that boundary.
 comprehension insertions with independently materialized Astichi trees
 for arbitrary machines. Regression tests use different local and outer
 values, tuple unpacking, duplicate targets and stateful truth tests.
+The open predicate, imported block, shadowed row and keyed sort are
+also compared with the terms produced after filling their holes.
+Hand-wired open terms require matching name arguments and the generated
+operand pair. The theorem does not cover mismatched manual arguments.
 
 The [factory fixture](examples/factory.py) takes
 `InitVarDefaultFactoryEvalNoInit` and `DefaultFactoryLocalArg` from

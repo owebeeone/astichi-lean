@@ -144,21 +144,27 @@ def parameter_list(params: ir.Parameters) -> str:
     return "(" + " ++ ".join(chunks) + ")" if chunks else "[]"
 
 
-def condition(test: ir.Node, yes: str, no: str) -> str:
-    """A control-flow test jumps directly on a short circuit, without retesting."""
+def predicate(test: ir.Node) -> str:
+    """Evaluate a conditional jump once, independently of operand-returning evaluation."""
     match test:
         case ir.Part(body=b):
-            return condition(b, yes, no)
+            return predicate(b)
+        case ir.Port(ir.ExpressionHole()):
+            return f"{port_value(test)}.test"
         case ir.LogicalOr(a, b):
-            return condition(a, yes, condition(b, yes, no))
+            return f"(choose {predicate(a)} (pureE true) {predicate(b)})"
         case ir.LogicalAnd(a, b):
-            return condition(a, condition(b, yes, no), no)
+            return f"(choose {predicate(a)} {predicate(b)} (pureE false))"
         case ir.Negate(v):
-            return condition(v, no, yes)
+            return f"(choose {predicate(v)} (pureE false) (pureE true))"
         case ir.Conditional(t, a, b):
-            return condition(t, condition(a, yes, no), condition(b, yes, no))
+            return condition(t, predicate(a), predicate(b))
         case _:
-            return f"(branch _m {term(test)} {yes} {no})"
+            return f"(bindE {term(test)} _m.truth)"
+
+
+def condition(test: ir.Node, yes: str, no: str) -> str:
+    return f"(choose {predicate(test)} {yes} {no})"
 
 
 def term(n: ir.Node) -> str:
@@ -173,6 +179,8 @@ def term(n: ir.Node) -> str:
             p = port_value(n)
             if fallback is not None:
                 return f"({p}.getD {term(fallback)})"
+            if isinstance(h, ir.ExpressionHole):
+                return p + ".value"
             if isinstance(h, ir.External):
                 return f"(pureE {p})"
             return p
@@ -232,7 +240,9 @@ def term(n: ir.Node) -> str:
             return f"(bindE {term(source)} (fun src => _m.generator src (bindRow _m {str(unpack).lower()} {strings(names)} (fun _m => {projection}))))"
         case ir.Literal(v):
             return f"(pureE {literal(v)})"
-        case ir.BoundName(k) | ir.OuterName(k):
+        case ir.OuterName(k):
+            return "_outer_" + k
+        case ir.BoundName(k):
             return quote(k)
         case ir.ImportName() | ir.ExportName():
             return "AstichiLean.skip"
@@ -258,6 +268,8 @@ def term(n: ir.Node) -> str:
             return f"(Arguments.mk {pos} {kw})"
         case ir.Keyword(k, v):
             return f"({name_term(k)}, {term(v)})"
+        case ir.Sorted(ir.Arguments() as args, key):
+            return f"(sortArguments _m {term(args)} {quote(key)})"
         case ir.Sorted(x, key):
             return f"(sortedBy _m {term(x)} {quote(key)})"
         case ir.Items(xs):
@@ -265,7 +277,7 @@ def term(n: ir.Node) -> str:
         case ir.Binary(op, a, b):
             return f"(both (_m.binary {quote(op)}) {term(a)} {term(b)})"
         case ir.Negate(x):
-            return condition(x, "(pureE (.bool false))", "(pureE (.bool true))")
+            return f"(branch _m {term(x)} (pureE (.bool false)) (pureE (.bool true)))"
         case ir.LogicalAnd(a, b):
             return f"(short _m true {term(a)} {term(b)})"
         case ir.LogicalOr(a, b):
@@ -287,8 +299,7 @@ def term(n: ir.Node) -> str:
         case ir.Loop(k, x, b, e):
             return f"(loop _m {name_term(k)} {term(x)} {term(b)} {term(e)})"
         case ir.While(t, b, e):
-            predicate = condition(t, "(pureE true)", "(pureE false)")
-            return f"(whileLoop {predicate} {term(b)} {term(e)} _m.fuel)"
+            return f"(whileLoop {predicate(t)} {term(b)} {term(e)} _m.fuel)"
         case ir.Collect(k, source, checks, value):
             projection = f"(bindE {term(value)} (fun v => pureE [v]))"
             for check in reversed(checks):
@@ -316,6 +327,12 @@ def definition(fragment: Fragment, name: str) -> str:
     root = contextual(fragment.root) if scoped else fragment.root
     args = []
     for node, _ in walk(root):
+        if isinstance(node, ir.OuterName):
+            if not node.name.isascii() or not node.name.isidentifier():
+                raise ir.Unsupported("invalid outer parameter")
+            arg = f"(_outer_{node.name} : String)"
+            if arg not in args:
+                args.append(arg)
         if not isinstance(node, ir.Port) or node.inserted:
             continue
         h = node.hole
@@ -336,7 +353,7 @@ def definition(fragment: Fragment, name: str) -> str:
         elif isinstance(h, ir.Identifier):
             ty = "String"
         else:
-            ty = "Value" if isinstance(h, ir.External) else "Expr S"
+            ty = "Value" if isinstance(h, ir.External) else "Operand S"
         if h in scoped:
             ty = "Machine S → " + ty
         arg = f"({port_name(h)} : {ty})"
@@ -354,4 +371,8 @@ def definition(fragment: Fragment, name: str) -> str:
         for h in fragment.holes
         if isinstance(h, ir.ImportedName)
     )
-    return f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{term(root)}"
+    value = term(root)
+    result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"
+    if fragment.expression:
+        result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(root)}⟩"
+    return result

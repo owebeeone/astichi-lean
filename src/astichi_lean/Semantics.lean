@@ -32,6 +32,10 @@ abbrev Expr (S : Type) := Effect S Value
 abbrev Block (S : Type) := Effect S Unit
 
 -- Contributions are delayed computations. Splicing them has no runtime effects.
+structure Operand (S : Type) where
+  value : Expr S
+  test : Effect S Bool
+
 structure Arguments (S : Type) where
   positional : List (Expr S)
   keywords : List (String × Expr S)
@@ -87,8 +91,11 @@ structure Machine (S : Type) where
     | _ => unknown "iteration"
   rank : Value → String → Effect S Int := fun _ _ => unknown "sort key"
 
+def choose (test : Effect S Bool) (yes no : Effect S α) : Effect S α :=
+  bindE test fun b => if b then yes else no
+
 def branch (m : Machine S) (test : Expr S) (yes no : Effect S α) : Effect S α :=
-  bindE test fun v => bindE (m.truth v) fun b => if b then yes else no
+  choose (bindE test m.truth) yes no
 
 def short (m : Machine S) (conjunction : Bool) (a b : Expr S) : Expr S :=
   bindE a fun x => bindE (m.truth x) fun yes => if yes == conjunction then b else pureE x
@@ -122,6 +129,11 @@ def sortedBy (m : Machine S) (src : Expr S) (key : String) : Expr S :=
   bindE src fun rows => bindE (m.asList rows) fun xs =>
     bindE (evalAll (xs.map fun x => bindE (m.rank x key) fun i => pureE (i, x))) fun pairs =>
       pureE (.items ((pairs.mergeSort fun a b => decide (a.1 ≤ b.1)).map Prod.snd))
+
+def sortArguments (m : Machine S) (args : Arguments S) (key : String) : Expr S :=
+  match args.positional, args.keywords with
+  | [rows], [] => sortedBy m rows key
+  | _, _ => unknown "sorted arguments"
 
 def forEach (m : Machine S) (name : String) (body exhausted : Block S) :
     List Value → Block S
