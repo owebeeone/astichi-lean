@@ -2,6 +2,62 @@
 
 18 December 2026
 
+**Status — NO-GO at `7c89696b1414e6162e1fe84b27003059d5a8bdc5`.**
+All four original examples are fixed. The final pair reported three
+additional blockers, one P0 and two P2s. See the [findings and runnable
+reproductions](NameResolutionReviewFindings.md). Acceptance remains
+withheld after the initial review and three remediation rounds. The
+review-loop limit has been reached. No release or push was performed.
+
+## Name resolution review
+
+The [review brief](AstichiLeanResolution.md) records the user directive,
+the [four initial findings](NestedNameReviewFindings.md) and reference
+checkouts. This review covers the name-resolution changes in this package
+only. Astichi, YIDL, Lifecycle and workspace configuration stayed untouched.
+
+| Reviewed commit | Reports and outcome |
+|---|---|
+| `ef1613a73f881a38a69a5ce3a2cba12e6df41c84` | [Code](AstichiLeanResolution-ReviewCode.md) and [State](AstichiLeanResolution-ReviewState.md) closed the four historical examples. Both withheld acceptance. [Remediation 1](AstichiLeanResolution-RemPlan-1.md) addressed four distinct causes. |
+| `54be5371f2d2c792af979f49b5851f8ffa6b2bad` | [Code](AstichiLeanResolution-ReviewCode-1.md) and [State](AstichiLeanResolution-ReviewState-1.md) closed those findings. [Remediation 2](AstichiLeanResolution-RemPlan-2.md) addressed three more distinct cases involving projection of a clause, overlapping imports and specialization of a renamed callee. |
+| `1dcb9d62d8bb5e778506dcb2f47f9432f02b7819` | [Code](AstichiLeanResolution-ReviewCode-2.md) and [State](AstichiLeanResolution-ReviewState-2.md) closed the earlier witnesses. Both found mismatches for carrier-authored names and calls renamed to `sorted`. Code found two more involving subtree projections and parameter collisions. All were classified as local. [Remediation 3](AstichiLeanResolution-RemPlan-3.md) addresses these four causes. |
+| `7c89696b1414e6162e1fe84b27003059d5a8bdc5` | [Code](AstichiLeanResolution-ReviewCode-3.md) and [State](AstichiLeanResolution-ReviewState-3.md) verified the preceding closures. Both identified explicit callees that resolve to `sorted` and missing imports after projection. Code also found a lambda shadowing check bypass. |
+
+Both reviewers independently found the transparent wrapper and
+replaceable exception filter. Code also identified parameter capture,
+and State found that a directly bound argument import must rewrite the
+assembled payload. The same timing applies to conditional clauses.
+Fresh pairs checked the expanded coverage of the generated `inScope`
+form and the new diagnostics for overlapping imports. The findings concern the translator and its model. No failure of
+production Lifecycle or an escaped release defect was demonstrated.
+
+### Verification
+
+* All 32 tests passed using an offline wheel with no runtime dependencies
+  on Python 3.12.12, 3.13.12, 3.14.7 and 3.15.2. Black and whitespace
+  checks passed.
+* Lean 4.37.0 checked 363 scope examples. Twenty deliberately incorrect
+  equations failed. Direct CPython execution of materialized examples
+  also checked alias cleanup, flat unpacking, class headers, row keys,
+  nested wrappers, parameter defaults, payloads and typed exception
+  propagation. The overlapping carriers produced `[23]` and a renamed
+  sort called the supplied function once. The reverse rename produced
+  an empty list, ordinary and explicit reads summed to 34 and CPython
+  reported a duplicate lambda argument.
+* Leanchecker replayed Survey, Scope, Factory, Guard, Cycle and Renamed.
+  The survey translated 121 resources, matched 1,062 traversal runs and
+  rejected all 32 graph mutations. The regenerated cycle module matched
+  the prior bytes. The [graph proof boundary](../VALIDATION.md#proof-boundary)
+  is unchanged.
+
+The [independent interface](../README.md#a-rename-applied-after-insertion)
+requires the caller to supply matching spellings and the appropriate
+shell map. The Lean comparisons share the lowerer. These examples leave
+general correspondence with Python and the client's hygiene machinery
+outside the proof.
+
+## Historical checkpoint before this request
+
 **Status — NO-GO at `df9e3235036cc0e3182efc7b54152652bddd2993`.**
 The original frozen outer-name defect is fixed. Both reviewers closed
 the prior witnesses. Four separate blockers remain, including two
