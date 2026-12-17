@@ -97,6 +97,7 @@ class ImportName(Node):
     column: int
     shell: bool = True
     forwarded: bool = False
+    carrier: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +176,8 @@ class Conditional(Node):
 class Sorted(Node):
     rows: Node
     attribute: str
+    callee: Local
+    key_variable: Local
 
 
 @dataclass(frozen=True, slots=True)

@@ -57,7 +57,9 @@ graph comparisons and fault controls as regression gates.
 * The generated [independent interface](../README.md#a-rename-applied-after-insertion)
   takes a spelling map through `inScope` for contributions subject to
   that later rename. The same traversal instantiates ordinary names on
-  fill. Existing calls without a late rename retain their argument lists.
+  emission from the filled IR. Existing calls without a late rename
+  retain their argument lists. The [second remediation](AstichiLeanResolution-RemPlan-2.md)
+  covers projected clauses, ambiguous carrier chains and keyed sorts.
 
 A matching application is a caller obligation when wiring terms in Lean.
 The experiment assumes client hygiene, explicit wiring between siblings

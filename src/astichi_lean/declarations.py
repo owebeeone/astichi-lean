@@ -72,7 +72,7 @@ def project_body(lower: Lower, nodes: list[ast.stmt], fn: ast.FunctionDef) -> ir
     from .lower import boundary, marker
 
     if fn.name == "astichi_elif":
-        return lower.fragment(fn.body)
+        return lower.fragment(fn.body, carrier=True)
     shell = lower.fragment(
         [
             n
@@ -181,7 +181,7 @@ def contribution(lower: Lower, n: ast.FunctionDef) -> ir.Node:
         return parameters(lower, n.args)
     if ast.unparse(n.args):
         return lower.unknown(n, "clause with parameters")
-    body = lower.fragment(n.body)
+    body = lower.fragment(n.body, carrier=True)
     if isinstance(body, ir.Block) and body.statements:
         *prefix, last = body.statements
         if (

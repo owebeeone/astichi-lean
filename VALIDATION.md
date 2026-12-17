@@ -167,7 +167,7 @@ name is supplied first. The mixed middle and leaf return 45 with both
 a serialized `bound=True` marker and a leaf bound through Astichi's API.
 
 The [resolution checks](examples/resolution.py) extend the scope fixture
-from 168 to 320 Lean examples. They exercise all five binding and insertion
+from 168 to 342 Lean examples. They exercise all five binding and insertion
 orders for the exception alias, class bases, class decorators and the
 paired comprehension cases. For flat unpacking, both binding orders and
 the standalone bound loop agree with the materialized trees. Lean checks
@@ -190,6 +190,16 @@ The inserted parameter retains its spelling and its default evaluates
 to `[23]`. Lean rejected the opposite result in each of the four cases.
 The translator rejects a replaceable exception filter, including when
 the filter name also appears as the handler alias.
+
+The [second remediation](dev-docs/AstichiLeanResolution-RemPlan-2.md)
+compares projections with the materialized conditional branch. Both
+projection routes store `[10]`. For overlapping imports, independent
+clause and argument applications allow distinct read and row spellings,
+producing `[23]`. Binding a single ambiguous spelling instead blocks
+emission in every order. The renamed sort checks an unbound read and
+a successful call whose machine records the lookup. Four further
+negative controls failed as intended, covering the projected branch,
+both overlapping carriers and the erased callee.
 
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).

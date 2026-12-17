@@ -255,6 +255,20 @@ as an expression to an existing parameter follows expression rules.
 In contrast, Astichi applies argument and conditional clause imports
 to the assembled payload, including expressions inserted later. Bind
 those imports with their effective names even for direct application.
+Whole-branch projection retains the late import on a conditional clause.
+When slicing a block, keep any declarations needed by open holes in
+the selected slice.
+
+An argument or clause import can give the row and the read different
+spellings. For example, a payload maps `y` to `x` and the parent maps
+`x` to `renamed`. The inserted row binds `x` but its explicit outer read
+uses `renamed`. For an independent payload with one import, use
+`payload.inScope m "renamed" (fun n => if n = "y" then "x" else n)`.
+The final string alone cannot describe this chain. When a carrier
+binding overlaps another enclosing import's source or destination,
+the fragment reports an ambiguous binding. Compile the materialized
+tree in that case. This conservative check can also reject two names
+that deliberately share a destination.
 
 Earlier definitions lacked this distinction. Regenerate affected terms
 and use the matching map when wiring them by hand. Lean can check an
@@ -318,8 +332,10 @@ and unsupported operations have distinct outcomes.
 - The loop model covers finite list iteration, break, continue, loop else,
   bounded while and single-generator list comprehensions. A while loop needs
   an explicit iteration budget. Exhaustion produces an unsupported outcome.
-  Keyed sorts assume the standard sorting function, pure total integer keys
-  and finite input lists. A keyed sort with a call hole takes an argument
+  Keyed calls resolving to `sorted` assume the standard sorting function,
+  pure total integer keys and finite input lists. A rename to a different
+  callee uses ordinary lookup, lambda construction and call semantics.
+  A keyed sort with a call hole takes an argument
   contribution. The specialized model requires exactly one positional
   input and no extra keywords.
 - A `Machine S` supplies the state and operations for a given client. The

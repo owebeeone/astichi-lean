@@ -79,6 +79,21 @@ def scope_issues(
                     f"conflicting nested bindings for {name!r}, use the materialized tree",
                     path,
                 )
+            if (
+                entry.carrier
+                and isinstance(ref, ir.BoundName)
+                and any(
+                    k != name and (k == ref.name or v == ref)
+                    for k, v in bindings.items()
+                )
+            ):
+                yield ir.Issue(
+                    origin,
+                    entry.line,
+                    entry.column,
+                    f"ambiguous carrier binding for {name!r}, use the materialized tree",
+                    path,
+                )
             bindings = bindings | {name: ref}
     for child in children(node):
         yield from scope_issues(child, bindings, origin, path)
@@ -126,15 +141,14 @@ def inline_names(node: ir.Node, ambient: Rename | None = None) -> ir.Node:
                 rename = None
             # Astichi resolves these carrier imports on the assembled
             # payload, even when the caller bound the carrier directly.
-            carrier = isinstance(current.body, (ir.Arguments, ir.Clause))
             names = {}
             for d in declarations_of(body):
                 if not isinstance(d, ir.ImportName) or not d.shell:
                     continue
-                if carrier or d.forwarded or isinstance(d.name, ir.OuterName):
-                    names[d.source] = d.name
-                elif ambient and isinstance(d.name, ir.Port):
+                if ambient and isinstance(d.name, ir.Port):
                     names[d.source] = ambient(d.source)
+                elif d.carrier or d.forwarded or isinstance(d.name, ir.OuterName):
+                    names[d.source] = d.name
             if names:
                 inherited = rename
 
@@ -313,7 +327,8 @@ class Fragment:
         root = transform(self.root, name, part)
         if not isinstance(root, ir.Part):
             raise TypeError("invalid root")
-        return Fragment(inline_names(root), self.expression)
+        # Keep authored spellings for both the ordinary and scoped terms.
+        return Fragment(root, self.expression)
 
     def fill(self, name: str, child: Fragment | Source, *, order: int = 0) -> Fragment:
         port = self._port(name)

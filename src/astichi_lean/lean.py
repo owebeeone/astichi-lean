@@ -278,6 +278,22 @@ def term(n: ir.Node) -> str:
             return f"(Arguments.mk {pos} {kw})"
         case ir.Keyword(k, v):
             return f"({name_term(k)}, {term(v)})"
+        case ir.Sorted(rows, key, callee, variable) if callee.name != "sorted":
+            # A late rename can replace the builtin with an arbitrary callable.
+            # Preserve normal evaluation of the callee, arguments and lambda.
+            args = rows if isinstance(rows, ir.Arguments) else ir.Arguments((rows,), ())
+            params = ir.Parameters((ir.Parameter("positional", variable.name, None),))
+            function = ir.Lambda(params, ir.Access(variable, ir.Literal(key)))
+            call = ir.Invoke(
+                callee,
+                ir.Arguments(
+                    args.positional,
+                    (*args.keywords, ir.Keyword("key", function)),
+                    args.imports,
+                ),
+            )
+            builtin = ir.Sorted(rows, key, ir.Local("sorted"), variable)
+            return f'(if {name_term(callee.name)} = "sorted" then {term(builtin)} else {term(call)})'
         case ir.Sorted(ir.Arguments() as args, key) if any(
             isinstance(v, ir.Spread) for v in args.positional
         ):
@@ -391,10 +407,11 @@ def definition(fragment: Fragment, name: str) -> str:
         for h in fragment.holes
         if isinstance(h, ir.ImportedName)
     )
-    value = term(root)
+    resolved = inline_names(root)
+    value = term(resolved)
     result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"
     if fragment.expression:
-        result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(root)}⟩"
+        result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(resolved)}⟩"
     if (
         fragment.expression
         or isinstance(root.body, (ir.Arguments, ir.Parameters))

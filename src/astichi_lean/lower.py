@@ -64,7 +64,9 @@ class Lower:
     def local(self, name: str) -> str | ir.Node:
         return self.imports.get(name, identifier(name))
 
-    def fragment(self, nodes: list[ast.stmt], *, local_scope: bool = False) -> ir.Node:
+    def fragment(
+        self, nodes: list[ast.stmt], *, local_scope: bool = False, carrier: bool = False
+    ) -> ir.Node:
         """An argument carrier is a fragment shape, never an executable call."""
         match nodes:
             case [
@@ -99,6 +101,7 @@ class Lower:
                         getattr(node, "lineno", 1),
                         getattr(node, "col_offset", 0) + 1,
                         shell=not local_scope,
+                        carrier=carrier,
                     )
                 )
             elif isinstance(node, ast.Expr) and (
@@ -418,7 +421,11 @@ class Lower:
         imports = (
             tuple(
                 ir.ImportName(
-                    k, v, getattr(n, "lineno", 1), getattr(n, "col_offset", 0) + 1
+                    k,
+                    v,
+                    getattr(n, "lineno", 1),
+                    getattr(n, "col_offset", 0) + 1,
+                    carrier=True,
                 )
                 for k, v in self.imports.items()
             )
@@ -463,14 +470,15 @@ class Lower:
                 ],
             ):
                 if ast.unparse(args) == name:
+                    callee = ir.Local(self.local("sorted"))
+                    key_variable = ir.Local(self.local(name))
                     if marker(rows, "astichi_hole") or isinstance(rows, ast.Starred):
-                        return ir.Sorted(
-                            self.arguments(
-                                ast.Call(func=n.func, args=[rows], keywords=[])
-                            ),
-                            attr,
+                        source = self.arguments(
+                            ast.Call(func=n.func, args=[rows], keywords=[])
                         )
-                    return ir.Sorted(self.expr(rows), attr)
+                    else:
+                        source = self.expr(rows)
+                    return ir.Sorted(source, attr, callee, key_variable)
         if (
             isinstance(n.func, ast.Name)
             and n.func.id.startswith("astichi_")
