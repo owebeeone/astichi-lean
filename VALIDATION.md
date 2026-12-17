@@ -3,7 +3,7 @@
 ## What ran
 
 The wheel installed offline without runtime dependencies in fresh Python
-3.12, 3.13, 3.14 and 3.15 environments. All 31 tests passed in each
+3.12, 3.13, 3.14 and 3.15 environments. All 32 tests passed in each
 environment with Lean 4.37.0 available. The standard-library tests
 exercise guards, loops, comprehensions, exceptions, refactoring, fallbacks,
 ordered argument insertion, identifier binding and nested imports. The
@@ -167,7 +167,7 @@ name is supplied first. The mixed middle and leaf return 45 with both
 a serialized `bound=True` marker and a leaf bound through Astichi's API.
 
 The [resolution checks](examples/resolution.py) extend the scope fixture
-from 168 to 274 Lean examples. They exercise all five binding and insertion
+from 168 to 320 Lean examples. They exercise all five binding and insertion
 orders for the exception alias, class bases, class decorators and the
 paired comprehension cases. For flat unpacking, both binding orders and
 the standalone bound loop agree with the materialized trees. Lean checks
@@ -181,6 +181,15 @@ returns `[10]` through the importing block and `[23]` through a transparent
 block. The cases cover explicit, serialized and Astichi API-bound reads.
 As negative controls, Lean rejected the old exception result, loss of
 `renamed`, writing to `x` instead of `renamed` and both swapped row results.
+
+After [review](dev-docs/AstichiLeanResolution-RemPlan-1.md), two wrapper
+groupings and five completed assemblies each agree on `[10]` for an
+importing statement block and an argument payload. The direct keyword
+and conditional clause payloads also produce `[10]` across six orders.
+The inserted parameter retains its spelling and its default evaluates
+to `[23]`. Lean rejected the opposite result in each of the four cases.
+The translator rejects a replaceable exception filter, including when
+the filter name also appears as the handler alias.
 
 Hand-wired open terms require matching name arguments, the generated
 operand pair and any applicable [shell rename](README.md#a-rename-applied-after-insertion).

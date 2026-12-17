@@ -7,7 +7,7 @@ from importlib.resources import files
 import re
 from . import ir
 from .arguments import lane
-from .fragment import Fragment, declarations_of, inline_names, map_children, walk
+from .fragment import Fragment, inline_names, map_children, walk
 
 
 def prelude() -> str:
@@ -395,13 +395,12 @@ def definition(fragment: Fragment, name: str) -> str:
     result = f"open AstichiLean in\ndef {name} {{S : Type}} {sig} : {ty} S :=\n  {declarations}{value}"
     if fragment.expression:
         result += f"\n\nopen AstichiLean in\ndef {name}.operand {{S : Type}} {sig} : Operand S :=\n  {declarations}⟨{value}, {predicate(root)}⟩"
-    shell = root.body.branch if isinstance(root.body, ir.Clause) else root.body
     if (
         fragment.expression
-        or isinstance(shell, (ir.Arguments, ir.Parameters))
+        or isinstance(root.body, (ir.Arguments, ir.Parameters))
         or any(
             isinstance(d, ir.ImportName) and d.shell and isinstance(d.name, ir.Port)
-            for d in declarations_of(shell)
+            for d, _ in walk(root)
         )
     ):
         # An independently emitted inline fragment has no enclosing shell yet.

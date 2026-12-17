@@ -111,8 +111,8 @@ type Rename = Callable[[str], str | ir.Node]
 def inline_names(node: ir.Node, ambient: Rename | None = None) -> ir.Node:
     """Apply late shell renames to inline syntax, including row binders.
 
-    A statement contribution starts a fresh shell. Expression, argument and
-    parameter insertions become part of their containing shell. Only ordinary
+    Statement and parameter contributions start fresh scopes. Expression
+    and argument insertions join their containing shell. Only ordinary
     Name and arg spellings can change here. Explicit references already carry
     their own binding and must never be substituted twice.
     """
@@ -122,15 +122,18 @@ def inline_names(node: ir.Node, ambient: Rename | None = None) -> ir.Node:
             body = current.body
             if isinstance(body, ir.Clause):
                 body = body.branch
-            if isinstance(body, ir.Block):
+            if isinstance(body, (ir.Block, ir.Parameters)):
                 rename = None
+            # Astichi resolves these carrier imports on the assembled
+            # payload, even when the caller bound the carrier directly.
+            carrier = isinstance(current.body, (ir.Arguments, ir.Clause))
             names = {}
             for d in declarations_of(body):
                 if not isinstance(d, ir.ImportName) or not d.shell:
                     continue
-                if d.forwarded or isinstance(d.name, ir.OuterName):
+                if carrier or d.forwarded or isinstance(d.name, ir.OuterName):
                     names[d.source] = d.name
-                elif current is node and ambient and isinstance(d.name, ir.Port):
+                elif ambient and isinstance(d.name, ir.Port):
                     names[d.source] = ambient(d.source)
             if names:
                 inherited = rename

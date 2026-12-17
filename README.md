@@ -242,10 +242,19 @@ def renameX (k n : String) := if n = "x" then k else n
 The last argument of `inScope` maps authored names to their effective
 spellings. It returns an operand for expressions, so use its `.value`
 for a value-only insertion. Argument and parameter payloads keep their
-usual result types. A block or clause with a plain open shell import
-also gets this companion. Use it on a prefilled intermediate when a
-parent supplies that import after insertion. A new statement block
-starts its own shell. Explicit outer reads can still cross that boundary.
+usual result types. A block or clause containing a plain open shell
+import also gets this companion, even through a transparent wrapper.
+Use it on the prefilled intermediate when a parent supplies that import
+after insertion. Both independently emitted groupings of a wrapper and
+an importing child take the same map.
+
+Statement and parameter contributions start fresh scopes. An inserted
+parameter keeps its spelling and the ordinary names in its default.
+An explicit outer read can still cross that boundary. A default supplied
+as an expression to an existing parameter follows expression rules.
+In contrast, Astichi applies argument and conditional clause imports
+to the assembled payload, including expressions inserted later. Bind
+those imports with their effective names even for direct application.
 
 Earlier definitions lacked this distinction. Regenerate affected terms
 and use the matching map when wiring them by hand. Lean can check an
@@ -296,7 +305,9 @@ and unsupported operations have distinct outcomes.
 - Tuple construction, starred sequence elements, dictionary and set
   literals, simple dictionary comprehensions, generator expressions,
   slices, local deletion, formatted strings, flat loop unpacking and
-  `try/except BaseException` are represented. Only a raised exception
+  `try/except BaseException` are represented. The filter must denote the
+  standard catch-all. The translator rejects a filter subject to a shell
+  import since it could become a narrower exception type. Only a raised exception
   enters that handler. Return and unsupported effects propagate.
 - A declaration passes its evaluated defaults or bases, decorators,
   explicit nonlocals and delayed body to the relevant operations.

@@ -84,6 +84,24 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "unsupported For"):
                 loop.bind_identifier(x="other").definition()
 
+    def test_imported_exception_filter_cannot_be_specialized_as_catch_all(self):
+        root = compile_piece("astichi_import(BaseException)\nastichi_hole(a)")
+        for alias in ("x", "BaseException"):
+            body = (
+                "astichi_import(BaseException,outer_bind=True)\n"
+                f"try: raise error\nexcept BaseException as {alias}: return 22"
+            )
+            middle = compile_piece(body)
+            for part in (
+                middle,
+                root.fill("a", middle).bind_identifier(BaseException="ValueError"),
+                root.bind_identifier(BaseException="TypeError").fill("a", middle),
+            ):
+                with self.assertRaisesRegex(Unsupported, "renamable exception filter"):
+                    part.definition()
+        with self.assertRaisesRegex(Unsupported, "unsupported Try"):
+            compile_piece("try: raise error\nexcept ValueError as x: return 22").lean()
+
     def test_reserved_sort_keyword(self):
         target = compile_piece("return sorted(astichi_hole(body),key=lambda v:v.rank)")
         with self.assertRaisesRegex(ValueError, "duplicate keyword"):

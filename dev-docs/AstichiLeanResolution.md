@@ -50,7 +50,10 @@ graph comparisons and fault controls as regression gates.
   rewriting the inserted row. A shell import receiving a name from
   outside after inline insertion can rewrite both. Preserve this fact
   when linking and apply it to ordinary names in the IR. Statement
-  contributions begin a new shell. Local imports supply references.
+  and parameter contributions begin fresh scopes. Argument and clause
+  imports apply to assembled payloads. Local imports supply references.
+  See [remediation 1](AstichiLeanResolution-RemPlan-1.md) for the
+  closure criteria, including rejection of replaceable handler filters.
 * The generated [independent interface](../README.md#a-rename-applied-after-insertion)
   takes a spelling map through `inScope` for contributions subject to
   that later rename. The same traversal instantiates ordinary names on

@@ -147,6 +147,8 @@ class Lower:
                 orelse=[],
                 finalbody=[],
             ):
+                if "BaseException" in self.imports:
+                    return self.unknown(n, "renamable exception filter")
                 # ExceptHandler.name is a literal string. Astichi visits the
                 # Name nodes in the handler, but never rewrites this alias.
                 return ir.Handler(self.block(b), x, self.block(h))

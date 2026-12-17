@@ -196,3 +196,159 @@ example : (unpackLate basic scopeEnv).2 "x" = some (.int 11) := rfl
             equations.append(
                 f"example : ({label}Order0 basic scopeEnv).1 = .error (.returned (.items [.int {expected}])) := rfl"
             )
+
+    # Parameter contributions preserve their own keys even inside an
+    # importing shell. Inspect the actual default supplied to the closure.
+    chain(
+        "paramCase",
+        root,
+        astichi.compile("astichi_import(x)\ndef fn(b__astichi_param_hole__): return k"),
+        astichi.compile(f"def astichi_params(k={row}): pass"),
+        "{p}Middle m k ({p}Leaf m k)",
+        block=True,
+        forwarded=True,
+    )
+    equations.append("""
+def defaultMachine : Machine Locals := { basic with
+  closure := fun _ ps _ _ => match ps with
+    | [⟨_, "k", some v⟩] => pureE v
+    | _ => unknown "expected one default" }
+example : (paramCaseOrder0 defaultMachine scopeEnv).2 "fn" = some (.items [.int 23]) := rfl
+example {S : Type} (m : Machine S) (k : String) :
+    paramCaseLeaf.inScope m k (renameX k) = paramCaseLeaf m k := rfl
+""")
+    spelling = astichi.compile("def astichi_params(x): pass")
+    fn = astichi.compile("astichi_import(x)\ndef fn(b__astichi_param_hole__): pass")
+    defs.extend(
+        [
+            materialize(astichi, root, fn, spelling).definition("spellingTree"),
+            host.fill("a", compile_piece(fn.tree))
+            .bind_identifier(x="renamed")
+            .fill("b", compile_piece(spelling.tree))
+            .definition("spellingModel"),
+        ]
+    )
+    equal("spellingModel m", "spellingTree m")
+
+    check_wrappers(astichi, root, row, defs, equations, equal)
+    check_carriers(astichi, row, defs, equations, equal)
+
+
+def check_wrappers(astichi, root, row, defs, equations, equal):
+    """Both intermediate groupings retain an enclosing import demand."""
+    outer = compile_piece(root.tree).bind_identifier(x="renamed")
+    leaf = astichi.compile(row)
+    child = compile_piece(leaf.tree.body[0].value)
+    for label, wrapper, source, independent in [
+        (
+            "wrapped",
+            "astichi_hole(b)",
+            "astichi_import(x)\nreturn astichi_hole(c)",
+            "wrappedHost m (wrappedMiddle m k (forwardOuterLeaf.inScope m k (renameX k)))",
+        ),
+        (
+            "wrappedArgs",
+            "return f(**astichi_hole(b))",
+            "astichi_funcargs(v=astichi_hole(c),__astichi_ph_0__=astichi_import(x))",
+            "wrappedArgsHost m (wrappedArgsMiddle m (forwardOuterLeaf.inScope m k (renameX k)) k).keywords",
+        ),
+    ]:
+        parent, middle = map(astichi.compile, (wrapper, source))
+        b, c = map(compile_piece, (parent.tree, middle.tree))
+        builder = astichi.build()
+        builder.add.Root(root.bind_identifier(x="renamed"))
+        builder.add.Wrapper(parent)
+        builder.add.Middle(middle)
+        builder.add.Leaf(leaf)
+        builder.Root.a.add.Wrapper()
+        builder.Wrapper.b.add.Middle()
+        builder.Middle.c.add.Leaf()
+        actual = compile_piece(builder.build().to_executable_ast())
+        defs.extend(
+            [
+                actual.definition(label + "Tree"),
+                b.definition(label + "Host"),
+                c.definition(label + "Middle"),
+            ]
+        )
+        first = b.fill("b", c).fill("c", child)
+        second = b.fill("b", c.fill("c", child))
+        for suffix, stage in [("Left", first), ("Right", second)]:
+            name = label + suffix
+            defs.append(stage.definition(name))
+            equal(independent, name + ".inScope m k (renameX k)", symbolic=True)
+            equal(
+                f'resolutionHost m "renamed" ({name}.inScope m "renamed" (renameX "renamed"))',
+                label + "Tree m",
+            )
+        for i, result in enumerate(
+            [
+                outer.fill("a", b).fill("b", c).fill("c", child),
+                outer.fill("a", b.fill("b", c)).fill("c", child),
+                outer.fill("a", b).fill("b", c.fill("c", child)),
+                outer.fill("a", first),
+                outer.fill("a", second),
+            ]
+        ):
+            name = f"{label}Order{i}"
+            defs.append(result.definition(name))
+            equal(name + " m", label + "Tree m")
+        equations.append(
+            f"example : ({label}Tree scopeMachine scopeEnv).1 = .error (.returned (.items [.int 10])) := rfl"
+        )
+
+
+def check_carriers(astichi, row, defs, equations, equal):
+    """Arguments and conditional clauses apply bindings to the whole payload."""
+    leaf = astichi.compile(row)
+    child = compile_piece(leaf.tree.body[0].value)
+    for label, target, source, independent in [
+        (
+            "directArgs",
+            "return f(**astichi_hole(a))",
+            "astichi_funcargs(v=astichi_hole(b),__astichi_ph_0__=astichi_import(x))",
+            "directArgsMiddle m (forwardOuterLeaf.inScope m k (renameX k)) k",
+        ),
+        (
+            "directClause",
+            "if False: pass\nelif astichi_elif(a): pass",
+            "def astichi_elif():\n    astichi_import(x)\n    if True: value=astichi_hole(b)",
+            "directClauseMiddle m k (forwardOuterLeaf.inScope m k (renameX k))",
+        ),
+    ]:
+        parent, middle = map(astichi.compile, (target, source))
+        a, b = map(compile_piece, (parent.tree, middle.tree))
+        builder = astichi.build()
+        builder.add.Host(parent)
+        builder.add.Carrier(middle.bind_identifier(x="renamed"))
+        builder.add.Leaf(leaf)
+        builder.Host.a.add.Carrier()
+        builder.Carrier.b.add.Leaf()
+        actual = compile_piece(builder.build().to_executable_ast())
+        stage = b.fill("b", child)
+        defs.extend(
+            [
+                actual.definition(label + "Tree"),
+                b.definition(label + "Middle"),
+                stage.definition(label + "Stage"),
+            ]
+        )
+        equal(independent, label + "Stage m k", symbolic=True)
+        bound = b.bind_identifier(x="renamed")
+        for i, result in enumerate(
+            (
+                a.fill("a", bound).fill("b", child),
+                a.fill("a", bound.fill("b", child)),
+                a.fill("a", stage.bind_identifier(x="renamed")),
+                a.fill("a", b).bind_identifier(x="renamed").fill("b", child),
+                a.fill("a", b).fill("b", child).bind_identifier(x="renamed"),
+                a.fill("a", stage).bind_identifier(x="renamed"),
+            )
+        ):
+            name = f"{label}Order{i}"
+            defs.append(result.definition(name))
+            equal(name + " m", label + "Tree m")
+    equations.append("""
+example : (directArgsTree scopeMachine scopeEnv).1 = .error (.returned (.items [.int 10])) := rfl
+example : (directClauseTree scopeMachine scopeEnv).2 "value" = some (.items [.int 10]) := rfl
+""")
