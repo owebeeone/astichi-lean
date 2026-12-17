@@ -132,7 +132,9 @@ Keep block and argument hole names unique. At module level a direct
 writes and comprehension targets, including free uses in nested definitions.
 An import declared inside a function or class supplies inserted fragments
 while ordinary Python names authored there keep their spelling. Selecting
-a function body with `function=` retains this distinction. Argument payloads
+a function body with `function=` retains this distinction. An import in
+the function also supplies holes in its signature. Imports propagate
+through intermediate insertions, including wrappers with no declarations. Argument payloads
 declare imports with `__astichi_ph_0__=astichi_import(x)`. The directive
 contributes no Python call argument.
 
@@ -169,6 +171,15 @@ all nested parts. Parameters appear in first-use order alongside holes.
 If `openName` imports `x` and takes a block and `readName` returns that
 outer reference, use `openName m "other" (readName m "other")`. Independently
 supplied names must agree.
+
+An Astichi composable can already contain a marker such as
+`astichi_pass(x, bound=True)` after calling Astichi's
+`.bind_identifier(y="x")`. The marker can still be renamed by an
+enclosing import. Pass the composable's public tree to `compile_fragment`
+to preserve that behavior. With no supplier this marker also takes
+`_outer_x`. Astichi Lean's `Fragment.bind_identifier`
+supplies a final Lean string. Use it once you know the effective name.
+For a chain `y` to `x` to `renamed`, the final string is `"renamed"`.
 
 Python's `.fill` links references to visible suppliers. Any free outer
 name left after filling still needs an argument, even when `.closed` is

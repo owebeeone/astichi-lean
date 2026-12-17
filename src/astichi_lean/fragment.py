@@ -83,7 +83,8 @@ def scope_issues(
         yield from scope_issues(child, bindings, origin, path)
 
 
-def supplies_of(owner: ir.Node | None, outer: dict[str, ir.Node]) -> dict[str, ir.Node]:
+def supplies_of(owner: ir.Node | None) -> dict[str, ir.Node]:
+    """Imports propagate through transparent parts. Exports are direct only."""
     if isinstance(owner, ir.Block):
         declarations = owner.statements
     elif isinstance(owner, ir.Arguments):
@@ -92,12 +93,7 @@ def supplies_of(owner: ir.Node | None, outer: dict[str, ir.Node]) -> dict[str, i
         return {}
     supplies = {}
     for declaration in declarations:
-        if isinstance(declaration, ir.ExportName):
-            # An export supplies a direct import. The surrounding assembly
-            # can still rename that demand, even across a same-name export.
-            key = declaration.name
-            supplies[key] = outer.get(key, ir.OuterName(key))
-        elif isinstance(declaration, ir.ImportName):
+        if isinstance(declaration, ir.ImportName):
             ref = declaration.name
             supplies[declaration.source] = (
                 ir.BoundName(ref) if isinstance(ref, str) else ref
@@ -109,9 +105,13 @@ def supplies_of(owner: ir.Node | None, outer: dict[str, ir.Node]) -> dict[str, i
 def in_scope(
     part: ir.Part, owner: ir.Node | None, outer: dict[str, ir.Node]
 ) -> ir.Part:
-    """Explicit outer reads see ancestors. Imports still need a direct supplier."""
-    supplies = supplies_of(owner, outer)
-    visible = outer | supplies
+    """Resolve both first-time and previously linked demands at this site."""
+    visible = outer | supplies_of(owner)
+    direct = (
+        {item.name for item in owner.statements if isinstance(item, ir.ExportName)}
+        if isinstance(owner, ir.Block)
+        else set()
+    )
 
     def link(node: ir.Node) -> ir.Node:
         # An explicit outer read in the contribution belongs to its enclosing
@@ -122,7 +122,10 @@ def in_scope(
         if isinstance(node, ir.OuterName):
             return visible.get(node.name, node)
         if isinstance(node, ir.Port) and isinstance(node.hole, ir.ImportedName):
-            return supplies.get(node.hole.name, node)
+            key = node.hole.name
+            if key in visible:
+                return visible[key]
+            return ir.OuterName(key) if key in direct else node
         return map_children(node, link)
 
     body = link(part.body)
@@ -138,6 +141,9 @@ def in_scope(
 
 def enclosing_scope(owner: ir.Node | None, node: ir.Node) -> ir.Node | None:
     """Use the same declaration site when filling and revisiting a filled part."""
+    if isinstance(node, ir.Function):
+        # Signature holes and body holes share the declaration's suppliers.
+        node = node.body
     if (
         not isinstance(node, ir.Block)
         or node is owner
@@ -165,7 +171,7 @@ def transform(
     if outer is None:
         outer = {}
     if isinstance(node, ir.Part):
-        outer = outer | supplies_of(owner, outer)
+        outer = outer | supplies_of(owner)
         owner = node.body
     else:
         owner = enclosing_scope(owner, node)

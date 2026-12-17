@@ -190,6 +190,20 @@ def scope_module():
         "sharedName m k (rowValue1.operand m k)",
     )
 
+    for label, marker in (
+        ("serialized", astichi.compile("astichi_pass(x,bound=True)+1")),
+        ("wired", astichi.compile("astichi_pass(y)+1").bind_identifier(y="x")),
+    ):
+        value = fragment(marker.tree.body[0].value)
+        defs.append(value.definition(label + "Leaf"))
+        nested(
+            label,
+            "return astichi_pass(x,outer_bind=True)+astichi_hole(b)",
+            marker,
+            value,
+            f"{label} m k ({label}Leaf.operand m k)",
+        )
+
     nested(
         "rowName",
         "return [astichi_pass(x,outer_bind=True)+astichi_hole(b) for x in [1,2]]",
@@ -384,4 +398,92 @@ example : (byPositionOutside scopeMachine scopeEnv).1 =
         "example {S : Type} (m : Machine S) : openSort m (sortArgs m) = closedSort m := rfl"
     )
 
+    link_checks(astichi, defs, equations)
     return "\n\n".join([*defs, "open AstichiLean", *equations])
+
+
+def link_checks(astichi, defs, equations):
+    """Observe every parenthesization of a four-part chain and a signature."""
+    root = astichi.compile("astichi_import(x)\nastichi_hole(a)")
+    middle = astichi.compile("astichi_import(x)\nastichi_hole(b)")
+    wrapper = astichi.compile("astichi_hole(c)")
+    a, b, c = (fragment(piece.tree) for piece in (root, middle, wrapper))
+    defs.extend([a.definition("top"), b.definition("bridge"), c.definition("wrapper")])
+    a = a.bind_identifier(x="renamed")
+
+    for label, source in (
+        ("passed", "return astichi_pass(x,outer_bind=True)"),
+        ("imported", "astichi_import(x,outer_bind=True)\nreturn x"),
+        ("serializedImport", "astichi_import(x,bound=True)\nreturn x"),
+    ):
+        leaf = astichi.compile(source)
+        d = fragment(leaf.tree)
+        builder = astichi.build()
+        builder.add.Root(root.bind_identifier(x="renamed"))
+        builder.add.Middle(middle)
+        builder.add.Wrapper(wrapper)
+        builder.add.Leaf(leaf)
+        builder.Root.a.add.Middle()
+        builder.Middle.b.add.Wrapper()
+        builder.Wrapper.c.add.Leaf()
+        actual = fragment(builder.build().to_executable_ast())
+        stage = b.fill("b", c.fill("c", d))
+        defs.extend(
+            [
+                d.definition(label),
+                stage.definition(label + "Stage"),
+                actual.definition(label + "Tree"),
+            ]
+        )
+        equations.extend(
+            [
+                f"example {{S : Type}} (m : Machine S) (k : String) : bridge m k (wrapper m ({label} m k)) = {label}Stage m k := rfl",
+                f'example {{S : Type}} (m : Machine S) : top m "renamed" ({label}Stage m "renamed") = {label}Tree m := rfl',
+                f"example : ({label}Tree basic scopeEnv).1 = .error (.returned (.int 22)) := rfl",
+            ]
+        )
+        for i, result in enumerate(
+            (
+                a.fill("a", b).fill("b", c).fill("c", d),
+                a.fill("a", b.fill("b", c)).fill("c", d),
+                a.fill("a", b).fill("b", c.fill("c", d)),
+                a.fill("a", b.fill("b", c).fill("c", d)),
+                a.fill("a", stage),
+            )
+        ):
+            defs.append(result.definition(f"{label}{i}"))
+            equations.append(
+                f"example {{S : Type}} (m : Machine S) : {label}{i} m = {label}Tree m := rfl"
+            )
+
+    fn = astichi.compile(
+        "def fn(p__astichi_param_hole__):\n    astichi_import(x)\n    return k"
+    )
+    default = astichi.compile("def astichi_params(k=astichi_pass(x)): pass")
+    builder = astichi.build()
+    builder.add.Root(fn.bind_identifier(x="renamed"))
+    builder.add.Default(default)
+    builder.Root.p.add.Default()
+    model = fragment(fn.tree)
+    argument = fragment(default.tree)
+    defs.extend(
+        [
+            model.definition("signatureHost"),
+            argument.definition("signatureArg"),
+            fragment(builder.build().to_executable_ast()).definition("signatureTree"),
+            model.bind_identifier(x="renamed")
+            .fill("p", argument)
+            .definition("signatureEarly"),
+            model.fill("p", argument)
+            .bind_identifier(x="renamed")
+            .definition("signatureLate"),
+        ]
+    )
+    equations.append("""
+example {S : Type} (m : Machine S) :
+    signatureHost m (signatureArg m "renamed") "renamed" = signatureTree m := rfl
+example {S : Type} (m : Machine S) : signatureEarly m = signatureTree m := rfl
+example {S : Type} (m : Machine S) : signatureLate m = signatureTree m := rfl
+example : (wiredLate basic scopeEnv).1 = .error (.returned (.int 45)) := rfl
+example : (serializedLate basic scopeEnv).1 = .error (.returned (.int 45)) := rfl
+""")

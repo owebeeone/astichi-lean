@@ -160,6 +160,12 @@ one such assembly with an outer `x="renamed"`, a middle `x="other"` and
 a leaf asking for the outer `x`, Astichi emitted `other + (renamed + 1)`.
 Resolving both reads to `other` would silently change their meaning.
 
+For a four-part chain with a transparent wrapper, all five ways to
+group the insertions return 22. The signature example binds the default
+of parameter `k` to `renamed` regardless of whether the parameter or the
+name is supplied first. The mixed middle and leaf return 45 with both
+a serialized `bound=True` marker and a leaf bound through Astichi's API.
+
 Hand-wired open terms require matching name arguments and the generated
 operand pair. The theorem does not cover mismatched manual arguments.
 

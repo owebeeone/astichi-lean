@@ -30,7 +30,7 @@ def identifier(name: str) -> str | ir.Port:
 
 
 def boundary(n: ast.AST, marker_name: str) -> tuple[str, str | ir.Node] | None:
-    """Distinguish an unresolved demand, an outer read and a fixed name."""
+    """Astichi can substitute a bound marker again at an enclosing insertion."""
     if name := marker(n, marker_name):
         return name, ir.Port(ir.ImportedName(name))
     match n:
@@ -40,7 +40,7 @@ def boundary(n: ast.AST, marker_name: str) -> tuple[str, str | ir.Node] | None:
             keywords=[ast.keyword(arg=kind, value=ast.Constant(value=True))],
         ) if fn == marker_name and kind in ("outer_bind", "bound"):
             ref = identifier(name)
-            if kind == "outer_bind" and isinstance(ref, str):
+            if isinstance(ref, str):
                 return name, ir.OuterName(ref)
             return name, ref
     return None
