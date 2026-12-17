@@ -37,6 +37,8 @@ def setterMachine (active : Int → Bool) (value : Int) : Machine State where
     match op, x, y with
     | "IsNot", .nil, .nil => pureE (.bool false)
     | "IsNot", .int _, .nil => pureE (.bool true)
+    | "Is", .int a, .int b =>
+        if a != b then pureE (.bool false) else unknown "equal integer identity"
     | _, _, _ => fun s => ((basic.binary op x y s.vars).1, s)
 
 -- The continuation may have arbitrary effects. It cannot run after a rejected guard.
@@ -50,8 +52,16 @@ theorem rejected (active : Int → Bool) (key value : Int) (body : Option (Block
 def onlyDefault (i : Int) := i == 0
 def machine := setterMachine onlyDefault 7
 
+-- The comparison names two locals in the setter. Supply their spellings at use.
+theorem plugIdentity {S : Type} (m : Machine S) (old new : String) :
+    openSetter m (.int 1) (.text "working") (.text "current")
+      (some (identityGuard m old new)) = asIdentity m old new := rfl
+
 example : (asDefault machine {}).1 = .error (.raised (.text "inactive")) := by rfl
-example : (asIdentity machine {}).1 = .error (.raised (.text "inactive")) := by rfl
+example : (asIdentity machine "current" "next_value" {}).1 =
+    .error (.raised (.text "inactive")) := by rfl
+example : (asIdentity (setterMachine (fun i => i == 1) 7) "current" "next_value" {}).2.pending =
+    some 7 := by rfl
 example : (asDefault (setterMachine (fun i => i == 1) 7) {}).2.pending = some 7 := by rfl
 
 theorem wrongGroup : (wrong machine {}).2.pending = some 7 := by rfl

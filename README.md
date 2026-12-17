@@ -150,13 +150,21 @@ ways to evaluate the same syntax. Only the selected one runs. In
 negation tests it again. A client constructing a pair by hand is responsible
 for the relationship between the two computations.
 
-A free `astichi_pass(x, outer_bind=True)` in a standalone contribution
-takes an explicit `_outer_x : String` parameter. Use the same name that
-the parent supplies. For example, if `openName` imports `x` and takes a
-block and `readName` returns that outer reference, the application is
-`openName m "other" (readName m "other")`. Independent argument choices
-require a binding agreement hypothesis. Python's `.fill` links the
-reference automatically, using its source name if no rename is supplied.
+A free `astichi_pass(x, outer_bind=True)` or
+`astichi_import(x, outer_bind=True)` takes an explicit `_outer_x : String`
+parameter. Repeated uses of the same free name share one parameter across
+all nested parts. Parameters appear in first-use order alongside holes.
+If `openName` imports `x` and takes a block and `readName` returns that
+outer reference, use `openName m "other" (readName m "other")`. Independently
+supplied names must agree.
+
+Python's `.fill` links references to visible suppliers. Any free outer
+name left after filling still needs an argument, even when `.closed` is
+true. For example, if `middle` contains only a filled block that reads
+an outer `x`, apply `middle m "other"` for the rename or `middle m "x"`
+to keep the original spelling. Earlier versions silently chose `"x"` for
+nested reads. Regenerate those definitions and pass any newly exposed
+name arguments explicitly.
 
 A computation in a comprehension filter or result takes the current
 machine. The hole in `[astichi_hole(element) for x in xs]` has type

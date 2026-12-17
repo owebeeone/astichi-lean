@@ -325,19 +325,14 @@ def definition(fragment: Fragment, name: str) -> str:
         raise ir.Unsupported("\n".join(map(str, fragment.issues)))
     scoped = row_holes(fragment)
 
-    def contextual(node, nested=False):
-        # Keep outer references symbolic while a fragment can still be
-        # inserted into another scope. Default to the source spelling
-        # only at the point of emission of the assembled term.
-        if nested and isinstance(node, ir.OuterName):
-            return ir.BoundName(node.name)
-        if isinstance(node, ir.Part) and node is not fragment.root:
-            nested = True
+    def row_context(node):
         if isinstance(node, ir.Port) and node.hole in scoped:
             return RowPort(node.hole, node.fallback, node.inserted)
-        return map_children(node, lambda child: contextual(child, nested))
+        return map_children(node, row_context)
 
-    root = contextual(fragment.root)
+    # Composition resolves names at their insertion sites. Any remaining
+    # OuterName is a parameter, even deep inside an already filled part.
+    root = row_context(fragment.root) if scoped else fragment.root
     args = []
     for node, _ in walk(root):
         if isinstance(node, ir.OuterName):

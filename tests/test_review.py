@@ -133,6 +133,20 @@ class ReviewTests(unittest.TestCase):
         child = compile_piece(
             ast.parse("astichi_pass(x,outer_bind=True)+1", mode="eval")
         )
+        explicit = compile_piece("astichi_import(x,outer_bind=True)\nastichi_hole(b)")
+        shared = compile_piece("return astichi_pass(x,outer_bind=True)+astichi_hole(b)")
+        model.extend(
+            [
+                explicit.fill("b", "return astichi_pass(x,outer_bind=True)").definition(
+                    "forwarded"
+                ),
+                mid.fill("b", child).definition("leafOnly"),
+                shared.fill("b", child).definition("bothReads"),
+                compile_piece("return astichi_pass(y,outer_bind=True)+astichi_hole(b)")
+                .fill("b", child)
+                .definition("distinctReads"),
+            ]
+        )
         model.append(
             root.fill("n", mid.fill("b", child))
             .bind_identifier(x="renamed")
@@ -157,6 +171,11 @@ def observe : Machine Locals := { basic with
     | _ => unknown "function" s
   mapping := fun pairs => pureE (.items (pairs.map Prod.fst)) }
 def env : Locals := fun k => some (.int (if k = "renamed" then 22 else 11))
+example : (forwarded basic "renamed" env).1 = .error (.returned (.int 22)) := rfl
+example : (leafOnly basic "renamed" env).1 = .error (.returned (.int 24)) := rfl
+example : (bothReads basic "renamed" env).1 = .error (.returned (.int 45)) := rfl
+example : (distinctReads basic "y" "renamed" env).1 = .error (.returned (.int 34)) := rfl
+example : (distinctReads basic "y" "x" env).1 = .error (.returned (.int 23)) := rfl
 example : (through basic env).1 = .error (.returned (.int 24)) := rfl
 example : (outsideRow basic (fun _ => some (.int 7))).1 =
     .error (.returned (.items [.int 7,.int 7])) := rfl
@@ -187,8 +206,8 @@ def counted (initial : Bool) : Machine Nat where
   binary := fun _ _ _ => unknown "binary"
 example : openCheck (counted true) (truthExpr.operand (counted true) "x") 0 =
     (.error (.returned (.int 7)),1) := rfl
-example {S : Type} (m : Machine S) :
-    openCheck m (truthExpr.operand m "x") = closedCheck m := rfl
+example {S : Type} (m : Machine S) (k : String) :
+    openCheck m (truthExpr.operand m k) = closedCheck m k := rfl
 example : asValue (counted true) 0 = (.error (.returned (.bool true)),2) := rfl
 example : asTest (counted true) 0 = (.error (.returned (.int 7)),1) := rfl
 example : (parent basic "renamed" (child basic "renamed") env).1 =

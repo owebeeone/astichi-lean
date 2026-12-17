@@ -19,10 +19,10 @@ def scope_module():
     defs = [prelude()]
     equations = []
 
-    def compare(label, model, actual):
+    def compare(label, model, actual, args=""):
         defs.extend([model.definition(label), actual.definition(label + "Actual")])
         equations.append(
-            f"example {{S : Type}} (m : Machine S) : {label} m = {label}Actual m := rfl"
+            f"example {{S : Type}} (m : Machine S) : {label} m{args} = {label}Actual m := rfl"
         )
 
     target = astichi.compile("def fn():\n    astichi_import(x)\n    astichi_hole(body)")
@@ -83,9 +83,14 @@ def scope_module():
     expr = astichi.compile("astichi_pass(x,outer_bind=True) or False")
     test = fragment(expr.tree.body[0].value)
     defs.extend([fragment(pred.tree).definition("openTest"), test.definition("checkX")])
-    compare("closedTest", fragment(pred.tree).fill("body", test), emitted(pred, expr))
+    compare(
+        "closedTest",
+        fragment(pred.tree).fill("body", test),
+        emitted(pred, expr),
+        ' "x"',
+    )
     equations.append(
-        'example {S : Type} (m : Machine S) : openTest m (checkX.operand m "x") = closedTest m := rfl'
+        'example {S : Type} (m : Machine S) : openTest m (checkX.operand m "x") = closedTest m "x" := rfl'
     )
 
     imported = astichi.compile("astichi_import(x)\nastichi_hole(body)")
@@ -110,30 +115,72 @@ def scope_module():
         'example {S : Type} (m : Machine S) : openName m "other" (outerRows m "other") = importLate m := rfl'
     )
 
-    mid = astichi.compile("return astichi_hole(b)+1")
+    # Compare open application and independent intermediate emission for
+    # any binding. Check both assembly orders against the executable tree
+    # for a concrete rename distinct from the source spelling.
+    def nested(label, mid_source, leaf, inner, application):
+        mid = astichi.compile(mid_source)
+        builder = astichi.build()
+        builder.add.Root(imported.bind_identifier(x="renamed"))
+        builder.add.Mid(mid)
+        builder.add.Leaf(leaf)
+        builder.Root.body.add.Mid()
+        builder.Mid.b.add.Leaf()
+        actual = fragment(builder.build().to_executable_ast())
+        middle = fragment(mid.tree)
+        assembled = middle.fill("b", inner)
+        complete = named.fill("body", assembled)
+        bound = named.bind_identifier(x="renamed")
+        partial = named.fill("body", middle)
+        defs.extend(
+            [
+                middle.definition(label),
+                assembled.definition(label + "Part"),
+                complete.definition(label + "All"),
+                actual.definition(label + "Actual"),
+            ]
+        )
+        for suffix, value in (
+            ("Early", bound.fill("body", middle).fill("b", inner)),
+            ("Between", partial.bind_identifier(x="renamed").fill("b", inner)),
+            ("After", partial.fill("b", inner).bind_identifier(x="renamed")),
+            ("Prefilled", bound.fill("body", assembled)),
+            ("Late", complete.bind_identifier(x="renamed")),
+        ):
+            defs.append(value.definition(label + suffix))
+            equations.append(
+                f"example {{S : Type}} (m : Machine S) : {label}{suffix} m = {label}Actual m := rfl"
+            )
+        equations.extend(
+            [
+                f"example {{S : Type}} (m : Machine S) (k : String) : {application} = {label}Part m k := rfl",
+                f"example {{S : Type}} (m : Machine S) (k : String) : openName m k ({label}Part m k) = {label}All m k := rfl",
+                f'example {{S : Type}} (m : Machine S) : {label}All m "renamed" = {label}Actual m := rfl',
+            ]
+        )
+
+    nested(
+        "forwardName",
+        "astichi_import(x,outer_bind=True)\nastichi_hole(b)",
+        child,
+        block,
+        "forwardName m k (readName m k)",
+    )
     leaf = astichi.compile("astichi_pass(x,outer_bind=True)+1")
-    builder = astichi.build()
-    builder.add.Root(imported.bind_identifier(x="renamed"))
-    builder.add.Mid(mid)
-    builder.add.Leaf(leaf)
-    builder.Root.body.add.Mid()
-    builder.Mid.b.add.Leaf()
-    actual = fragment(builder.build().to_executable_ast())
-    middle = fragment(mid.tree)
     inner = fragment(leaf.tree.body[0].value)
-    compare(
-        "nestedEarly",
-        named.bind_identifier(x="renamed").fill("body", middle).fill("b", inner),
-        actual,
+    nested(
+        "leafName",
+        "return astichi_hole(b)+1",
+        leaf,
+        inner,
+        "leafName m (rowValue1.operand m k)",
     )
-    compare(
-        "nestedLate",
-        named.fill("body", middle.fill("b", inner)).bind_identifier(x="renamed"),
-        actual,
-    )
-    defs.append(middle.definition("middle"))
-    equations.append(
-        'example {S : Type} (m : Machine S) : openName m "renamed" (middle m (rowValue1.operand m "renamed")) = nestedLate m := rfl'
+    nested(
+        "sharedName",
+        "return astichi_pass(x,outer_bind=True)+astichi_hole(b)",
+        leaf,
+        inner,
+        "sharedName m k (rowValue1.operand m k)",
     )
 
     keyed = astichi.compile("return sorted(astichi_hole(body),key=lambda v:v.rank)")

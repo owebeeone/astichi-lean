@@ -18,6 +18,7 @@ def guard_module(setter: ast.Module, identity: ast.Module) -> str:
         [
             prelude(),
             fragment.definition("openSetter"),
+            comparison.definition("identityGuard"),
             audit.fallback("compare_guard").definition("asDefault"),
             audit.fill("compare_guard", comparison).definition("asIdentity"),
             slots.bind(tx_index=0).fallback("compare_guard").definition("wrong"),

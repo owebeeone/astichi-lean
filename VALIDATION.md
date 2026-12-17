@@ -139,6 +139,11 @@ for arbitrary machines. Regression tests use different local and outer
 values, tuple unpacking, duplicate targets and stateful truth tests.
 The open predicate, imported block, shadowed row and keyed sort are
 also compared with the terms produced after filling their holes.
+For the [nested name cases](dev-docs/AstichiLeanNestedNames.md), Lean
+compares the open application with a separately emitted intermediate
+definition for every machine and supplied name. Five ways of filling
+and binding each example match the translation of Astichi's executable
+tree for `x="renamed"`.
 Hand-wired open terms require matching name arguments and the generated
 operand pair. The theorem does not cover mismatched manual arguments.
 
@@ -167,6 +172,11 @@ The guard example checks a stronger and narrower property. It models
 the helper that requires an active transaction, then proves that the
 generated setter reaches that helper with the supplied group and preserves
 the pending value on rejection. It leaves the comparison body open.
+The separate `plugIdentity` theorem checks that inserting the identity
+comparison preserves both outer names. An active example reads the
+setter locals `current` and `next_value` and writes 7 over a current
+value of 0. Distinct integers cannot be identical. The fixture leaves
+identity of equal integers unsupported.
 The expected group comes from the example. Changing the binding from one
 to zero causes the wrong-group witness to succeed when only zero is active.
 The example does not prove the upstream group assignment or real helper.

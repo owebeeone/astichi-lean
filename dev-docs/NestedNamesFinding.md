@@ -1,4 +1,8 @@
-# Nested outer names remain a blocker
+# Historical counterexamples for nested outer names
+
+The observations and reproduction below describe the original review
+revision. The [focused correction](AstichiLeanNestedNames.md) requires
+the two incorrect equalities in this reproduction to fail.
 
 Final [Code P0-8](AstichiLean-ReviewCode-3.md) and
 [State P0-6](AstichiLean-ReviewState-3.md) independently identified
