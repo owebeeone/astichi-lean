@@ -4,7 +4,17 @@
 
 ## Composition laws
 
-**DRAFT for design recheck.** The [proposed laws](CompositionLaws.md)
+**GO for design only** at Astichi Lean
+`c909bea1baf0c9e3cfef2bf4944dd6be32c45e66` against Astichi
+`eef76bd8e8633b330486623e7da2617a0a8acf66` after one revision.
+[Consistency](CompositionLaws-ReviewConsistency-1.md) and
+[Safety](CompositionLaws-ReviewSafety-1.md) both reported GO.
+The [decision](CompositionLaws-Decision.md) records the checked Lean
+counterexample, discarded fallback and inventory difference. The
+runtime remains NO-GO. Next proposed step is to test the independent
+reference rules against the unchanged runtime before attempting fixes.
+
+The [composition laws](CompositionLaws.md)
 and [read-only probes](CompositionLawsProbes.md) address the operator's
 request for a broader design before another implementation. The owner
 drafts. Two independent reviewers assess Consistency including Surface,
