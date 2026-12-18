@@ -474,6 +474,28 @@ outside the proof.
   requires 22 with one or two private writers and 5 for explicit sharing.
   See [the original P0-4 finding](dev-docs/CompositionObserver-ReviewCode.md).
 
+### Reference evaluator
+
+Astichi's `tests/reference` computes the expected result of a build
+from the author's wiring, under the [reference rules](dev-docs/ReferenceRules.md).
+The [reference fixture](examples/reference.py) observes 37 of its
+recorded cases and has Lean check the model's value against the
+evaluator's value. Both engines give byte-identical modules, and Lean
+and Leanchecker accept them. Thirteen cases are outside the basic
+machine or are open findings.
+
+```sh
+out=$(mktemp -d)
+PYTHONPATH=src:../astichi/src:../astichi python examples/reference.py > "$out/Reference.lean"
+(cd "$out" && lean -DwarningAsError=true -o Reference.olean Reference.lean && \
+  LEAN_PATH=. leanchecker Reference)
+```
+
+The fixture also corrupts one link of a route at a time. This
+package's consumer refuses four of six corruptions. It accepts a
+deleted declined step, and a step that cites another owner holding a
+live offer. See the [findings](dev-docs/ReferenceFindings.md).
+
 ## Binding snapshots
 
 The [earlier review](dev-docs/BindingIdentityReviewFindings.md) compared
