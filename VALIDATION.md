@@ -417,7 +417,16 @@ the reader is added. Each must return 41 and match the tree built from
 two separately bound layers. The reader's route declines the inner use
 and then applies the enclosing use of the same request. These cases
 returned 7 on the [reviewed pair](dev-docs/FallbackIdentity-Decision.md).
-The other findings in that decision remain open.
+
+Four more functions declare the import inside the default without making
+it the default's direct statement. Under an ordinary conditional, an
+inserted reader returns 41 while the default is selected and 7 after
+replacement. With the import in a nested function or class and the
+default replaced, the host's own `return cost` still returns 7. On the
+reviewed pair the first case kept forwarding after replacement and the
+other two renamed the host's read. The basic machine has no model of
+function or class creation, so the selected nested cases have no value
+check here. The remaining findings in that decision stay open.
 
 Lean recomputes default eligibility and supplier availability from the
 reported replacement sites, owner paths, requests and enclosing defaults.

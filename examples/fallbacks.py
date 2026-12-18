@@ -53,6 +53,30 @@ def nested():
     return wrap.build()
 
 
+IMPORTS = {
+    "conditional": "        if True:\n            astichi_import(cost)\n            temp = cost\n",
+    "function": "        def inner():\n            astichi_import(cost)\n            return cost\n",
+    "class": "        class Inner:\n            astichi_import(cost)\n            held = cost\n",
+}
+
+
+def importing(placement, *, replaced, reader):
+    """Declare the import somewhere inside the default, not as its direct statement."""
+    tail = "    astichi_hole(read)" if reader else "    return cost"
+    b = astichi.build()
+    b.add.Host(astichi.compile(
+        "def record(cost):\n    with astichi_hole(load) as astichi_fallback:\n"
+        + IMPORTS[placement] + tail
+    ).bind_identifier(cost="price"))
+    if reader:
+        b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        b.Host.read.add.Read()
+    if replaced:
+        b.add.Replace(astichi.compile("pass"))
+        b.Host.load.add.Replace()
+    return b.build()
+
+
 def layered(*, cut, reuse=True):
     """Nest one bound layer inside itself and replace only the inner default."""
     def layer():
@@ -138,6 +162,31 @@ def inputs : Locals := fun k =>
     definitions.append(pair.definition("nested"))
     digest.update(repr(pair.evidence).encode())
 
+    # An import anywhere inside a default belongs to that default. It supplies
+    # an inserted reader only while selected and never renames the host's own read.
+    for name, expected, placement, options in [
+        ("conditionalImport", 41, "conditional", dict(replaced=False, reader=True)),
+        ("conditionalInactive", 7, "conditional", dict(replaced=True, reader=True)),
+        ("functionInactive", 7, "function", dict(replaced=True, reader=False)),
+        ("classInactive", 7, "class", dict(replaced=True, reader=False)),
+    ]:
+        with astichi.observe(CompositionObserver(function="record")) as session:
+            piece = importing(placement, **options)
+            model = session.finish(piece)
+        actual = piece.to_executable_ast()
+        assert ast.dump(actual) == ast.dump(importing(placement, **options).to_executable_ast())
+        ns = {"price": 41}
+        exec(compile(actual, "<binding>", "exec"), ns)
+        assert ns["record"](cost=7) == expected
+        applied = [d.applied for u in model.evidence.uses for d in u.decisions]
+        assert applied == ([expected == 41] if options["reader"] else [])
+        digest.update(repr(model.evidence).encode())
+        definitions += [
+            model.definition(name),
+            f"open AstichiLean in\nexample : ({name} basic inputs).1 = "
+            f".error (.returned (.int {expected})) := rfl",
+        ]
+
     # One bound layer used at two nested positions has two owners. The inner
     # default is gone, so the reader must reach the outer use of that request.
     for name, cut in [("reusedDirect", "none"), ("reusedBefore", "before"), ("reusedAfter", "after")]:
@@ -180,7 +229,7 @@ def inputs : Locals := fun k =>
     else:
         raise AssertionError("accepted a discarded source")
     print("\n\n".join(definitions))
-    print(f"13 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
+    print(f"17 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
 
 
 if __name__ == "__main__":
