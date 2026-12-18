@@ -1,0 +1,125 @@
+"""Generate Lean assertions about real fallback choices and the resulting reads."""
+
+import ast
+from dataclasses import replace
+from hashlib import sha256
+import sys
+
+import astichi
+
+from astichi_lean import CompositionObserver, Unsupported, prelude
+
+
+def host(*, independent=False, imported=False, inner=False):
+    source = "def record(cost):\n"
+    if independent:
+        source += "    extra = astichi_pass(cost)\n"
+    source += "    with astichi_hole(load) as astichi_fallback:\n"
+    if inner:
+        source += "        with astichi_hole(inner) as astichi_fallback:\n            temp = astichi_pass(cost)\n"
+    elif imported:
+        source += "        astichi_import(cost)\n        temp = cost\n"
+    else:
+        source += "        temp = astichi_pass(cost)\n"
+    return astichi.compile(source + "    astichi_hole(read)").bind_identifier(cost="price")
+
+
+def build(*, staged=False, replaced=True, independent=False, imported=False, slot=False, inner=False):
+    b = astichi.build()
+    b.add.Host(host(independent=independent, imported=imported, inner=inner))
+    reader = (astichi.compile("return astichi_pass(slot)").bind_identifier(slot="cost")
+              if slot else astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+    b.add.Read(reader)
+    b.Host.read.add.Read()
+    if staged:
+        first = b.build()
+        b = astichi.build()
+        b.add.Saved(first)
+    if replaced:
+        b.add.Replace(astichi.compile("temp = 0"))
+        (b.Saved.Host if staged else b.Host).load.add.Replace()
+    return b.build()
+
+
+def nested():
+    saved = build(replaced=False)
+    pair = astichi.build()
+    pair.add.Left(saved)
+    pair.add.Right(saved)
+    pair.add.Change(astichi.compile("pass"))
+    pair.Left.Host.load.add.Change()
+    wrap = astichi.build()
+    wrap.add.Container(pair.build())
+    return wrap.build()
+
+
+def main():
+    definitions = [
+        prelude(),
+        """open AstichiLean in
+def inputs : Locals := fun k =>
+  if k = "cost" then some (.int 7) else
+  if k = "price" then some (.int 41) else none""",
+    ]
+    digest = sha256()
+    for name, expected, options in [
+        ("selected", 41, dict(replaced=False)),
+        ("discarded", 7, {}),
+        ("nestedSelected", 41, dict(inner=True, replaced=False)),
+        ("nestedDiscarded", 7, dict(inner=True, staged=True)),
+        ("late", 7, dict(staged=True)),
+        ("earlierBinding", 7, dict(staged=True, slot=True)),
+        ("anotherSource", 41, dict(staged=True, independent=True)),
+        ("liveImport", 41, dict(imported=True, replaced=False)),
+        ("inactiveImport", 7, dict(imported=True)),
+    ]:
+        with astichi.observe(CompositionObserver(function="record")) as session:
+            piece = build(**options)
+            model = session.finish(piece)
+        if options.get("inner"):
+            outer, inner = model.evidence.selection.gates
+            assert inner.parents == (0,) and not inner.replacements
+            assert inner.selected == outer.selected == (expected == 41)
+        actual = piece.to_executable_ast()
+        assert ast.dump(actual) == ast.dump(build(**options).to_executable_ast())
+        ns = {"price": 41}
+        exec(compile(actual, "<binding>", "exec"), ns)
+        assert ns["record"](7) == expected
+        digest.update(repr(model.evidence).encode())
+        definitions += [
+            model.definition(name),
+            f"open AstichiLean in\nexample : ({name} basic inputs).1 = "
+            f".error (.returned (.int {expected})) := rfl",
+        ]
+
+    # Reuse the reader operation itself. The two physical routes disagree.
+    with astichi.observe(CompositionObserver()) as session:
+        pair = session.finish(nested())
+    reads = [u for u in pair.evidence.uses if u.decisions]
+    assert [u.before for u in reads] == ["cost", "price"]
+    assert reads[0].decisions[0].origin == reads[1].decisions[0].origin
+    assert reads[0].decisions[0].owner != reads[1].decisions[0].owner
+    definitions.append(pair.definition("nested"))
+    digest.update(repr(pair.evidence).encode())
+
+    class Stale(CompositionObserver):
+        def compose(self, layout):
+            bad = tuple(
+                replace(i, forwarding=tuple(replace(f, applied=True) for f in i.forwarding))
+                for i in layout.inputs
+            )
+            super().compose(replace(layout, inputs=bad))
+
+    try:
+        with astichi.observe(Stale(function="record")) as session:
+            session.finish(build())
+    except Unsupported as error:
+        assert "disagrees with fallback" in str(error)
+    else:
+        raise AssertionError("accepted a discarded source")
+    print("\n\n".join(definitions))
+    print(f"10 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

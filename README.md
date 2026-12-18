@@ -81,6 +81,14 @@ At composition the observer fills surviving statement holes in placement
 order and leaves name arguments open. `open_fragment` exposes that
 intermediate model. Each lexical decision must match a live input.
 
+A [selection check](src/astichi_lean/selection.py) follows physical insertion
+paths across saved assemblies. Two copies of the same bound fragment may
+select different defaults. For each attempted forwarding, Lean checks that
+the owner encloses the reader and that a declaration for that request and
+key survives all enclosing defaults. The model uses this result to choose
+between the incoming and forwarded names. See the
+[discarded fallback example](examples/fallbacks.py).
+
 The [Lean evidence](src/astichi_lean/evidence.py) checks the request
 lookups, predecessor and supplier links, and surviving uses for this
 assembly. The final equations compare the applied model with a fresh

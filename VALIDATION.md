@@ -399,6 +399,27 @@ cp "$out/python.lean" "$out/Observer.lean"
   LEAN_PATH=. leanchecker -v Observer)
 ```
 
+### Fallback selection and repeated insertions
+
+Run the two-engine commands above with `examples/fallbacks.py` in place
+of `examples/composition.py`. The [example](examples/fallbacks.py) compares
+ordinary and observed trees and executes nine functions, including a default inside another default. With `cost=7`
+and `price=41`, a reader returns 41 while its supplying default is live and
+7 after replacement, even in a later build. A second live declaration
+preserves 41. The tenth model reuses a saved assembly twice. One copy
+keeps the default and the other replaces it. They share an origin but
+have distinct owner paths. The observer also rejects an event stream
+that claims a discarded supplier still applied.
+
+Lean recomputes default eligibility and supplier availability from the
+reported replacement sites, owner paths, requests and enclosing defaults.
+The [negative tests](tests/test_observer.py) change the replacement set,
+owner path or key in generated Lean and require checking to fail. This
+checks individual assemblies. It assumes the event producer identifies
+the actual sites and supplies the complete request inventory. It leaves
+the correctness of extraction and the choice of intended user requests
+outside the proof.
+
 ### Separate observations
 
 - **Nested placement in a later build.** Both engines previously accepted

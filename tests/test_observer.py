@@ -162,3 +162,67 @@ class ObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "exception filter"):
                 form.definition()
         self.assertTrue(compile_fragment(handler, function="fn").closed)
+
+
+class BranchEvidenceTests(unittest.TestCase):
+    def example(self, *, active=False):
+        from astichi_lean.evidence import Evidence, Operation, Step, Use
+        from astichi_lean.selection import Decision, Gate, Offer, Selection
+
+        path = ("body", 0, "value")
+        supplier = Operation((("cost", "price"),), (Step(path, "cost", "price", None, None),))
+        reader = Operation((("cost", "price"),), (Step(path, "cost", "price", None, 0),))
+        use = Use(path, (1, path) if active else None, "price" if active else "cost",
+                  "price" if active else "cost", (2, 0),
+                  (Decision((2,), (1, path), 0, "cost", active),))
+        gate = Gate(("body", 0), (2,), (), () if active else ((2, 1),), active)
+        offer = Offer((2,), (2,), (0, path), "cost", (0,))
+        return Evidence((supplier, reader), (use,), Selection((gate,), (offer,)))
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean 4 required")
+    def test_lean_rejects_discarded_or_unrelated_source(self):
+        lines = []
+        self.example(active=True).emit("kept", lines)
+        self.example().emit("cut", lines)
+        code = "\n".join(lines)
+        for before, after in [
+            ("", ""),
+            ("cutReplaced : List Nat := [0]", "cutReplaced : List Nat := []"),
+            ("keptSupported [2, 0] [2]", "keptSupported [3, 0] [2]"),
+            ('([2], 0, "cost", [0])', '([2], 0, "other", [0])'),
+        ]:
+            variant = code.replace(before, after, 1)
+            if before:
+                self.assertNotEqual(code, variant)
+            result = subprocess.run(["lean", "--stdin", "-DwarningAsError=true"],
+                                    input=variant, text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, not before, result.stdout + result.stderr)
+            if before:
+                self.assertIn("is false", result.stdout)
+
+    def test_missing_or_crossed_branch_evidence_is_rejected(self):
+        from astichi_lean.selection import check_selection
+
+        evidence = self.example()
+        path = evidence.uses[0].path
+        events = tuple(Record(serial=i, target=hole) for i, hole in enumerate(("read", "load", None)))
+        gate = Record(site=path, insertion=(2,), parents=(), name="load",
+                      replacements=((2, 1),), selected=False)
+        supply = Record(origin=Record(operation=0, path=path), owner=(2,),
+                        insertion=(2,), guards=(path,))
+        attempted = Record(origin=Record(operation=1, path=path), owner=(2,), applied=False)
+        use = Record(name="cost", path=path, insertion=(2, 0), forwarding=(attempted,), origin=None)
+        layout = Record(insertions=events, fallbacks=(gate,), supplies=(supply,), inputs=(use,))
+        check_selection(layout, evidence.operations)
+        for target, attribute, value in [
+            (layout, "supplies", ()),
+            (gate, "selected", True),
+            (gate, "replacements", ((2, 0),)),
+            # Same target name, but the insert belongs to another copy.
+            (gate, "replacements", ((0, 1),)),
+            (attempted, "owner", (1,)),
+            (supply, "guards", ()),
+            (use, "name", "price"),
+        ]:
+            with patch.object(target, attribute, value), self.assertRaises(Unsupported):
+                check_selection(layout, evidence.operations)

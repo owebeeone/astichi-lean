@@ -9,6 +9,7 @@ from typing import Protocol
 from .bindings import Assembly, Path, Placement, _Assembly, _node
 from .evidence import Evidence, Operation, Step, Use
 from .fragment import Fragment, _compile_tree
+from .selection import check_selection
 from .ir import BoundName, Unsupported
 
 
@@ -95,6 +96,8 @@ def _identity(entry: Identity):
         entry.collision_domain,
         entry.ordinal,
         entry.is_binding,
+        getattr(entry, "insertion", ()),
+        getattr(entry, "forwarding", ()),
     )
 
 
@@ -103,6 +106,8 @@ class CompositionObserver:
 
     def __init__(self, *, function: str | None = None):
         self._function = function
+        self._insertions = []
+        self._fallbacks = []
         self._batches: list[dict[Path, BoundName]] = []
         self._operations: list[Operation] = []
         self._layout: _Assembly | None = None
@@ -115,6 +120,17 @@ class CompositionObserver:
             raise Unsupported(f"unexpected or stale {operation}")
         # A failed update must never leave a publishable partial result.
         self._sealed = True
+
+    def insert(self, event) -> None:
+        self._start(self._layout is None and not self._fallbacks
+                    and event.serial == len(self._insertions), "insertion")
+        self._insertions.append(event)
+        self._sealed = False
+
+    def select_fallback(self, event) -> None:
+        self._start(self._layout is None, "fallback selection")
+        self._fallbacks.append(event)
+        self._sealed = False
 
     def bind_identifiers(self, batch: Batch) -> None:
         self._start(
@@ -195,6 +211,11 @@ class CompositionObserver:
                     )
                 name = term.name
             values.append(_Value(entry.path, name, name))
+        if tuple(self._insertions) != getattr(composition, "insertions", ()):
+            raise Unsupported("inconsistent insertion history")
+        if tuple(self._fallbacks) != getattr(composition, "fallbacks", ()):
+            raise Unsupported("inconsistent fallback history")
+        self._selection, self._routes = check_selection(composition, self._operations)
         self._layout = _Assembly(
             composition.template, composition.statements, tuple(values)
         )
@@ -229,6 +250,8 @@ class CompositionObserver:
                     None if origin is None else (origin.operation, origin.path),
                     prior.emitted_name,
                     update.emitted_name,
+                    getattr(update, "insertion", ()),
+                    self._routes[prior.path],
                 )
             )
             if prior.emitted_name != update.emitted_name:
@@ -241,7 +264,7 @@ class CompositionObserver:
                 )
         self._result = replace(
             self._open.bind(self._layout.decisions),
-            evidence=Evidence(tuple(self._operations), tuple(uses)),
+            evidence=Evidence(tuple(self._operations), tuple(uses), self._selection),
         )
         self._sealed = False
 

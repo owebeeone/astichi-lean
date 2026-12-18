@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 
 from .lean import quote
+from .selection import Decision, Placement, Selection
 
 type Path = tuple[str | int, ...]
 type OriginKey = tuple[int, Path]
@@ -36,12 +37,15 @@ class Use:
     origin: OriginKey | None
     before: str
     after: str
+    insertion: Placement = ()
+    decisions: tuple[Decision, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
     operations: tuple[Operation, ...]
     uses: tuple[Use, ...]
+    selection: Selection = Selection()
 
     def emit(self, label: str, definitions: list[str]) -> dict[Path, str]:
         """Derive the open arguments from requests and actual lexical decisions.
@@ -82,11 +86,29 @@ class Evidence:
             for step in operation.steps:
                 check(selected((index, step.path)), step.target)
 
+        self.selection.emit(label, definitions)
         arguments = {}
         for index, use in enumerate(self.uses):
             before = quote(use.before)
             if use.origin is not None:
                 before = selected(use.origin)
+                check(before, use.before)
+            for hop, decision in enumerate(use.decisions):
+                op, _ = decision.origin
+                allowed = f"{label}Allowed{index}At{hop}"
+                definitions.append(
+                    f"def {allowed} := {label}Supported {list(use.insertion)} "
+                    f"{list(decision.owner)} {decision.supplier} {quote(decision.key)}"
+                )
+                definitions.append(
+                    f"example : {allowed} = {str(decision.applied).lower()} := by decide"
+                )
+                if hop == 0:
+                    step = next(s for s in self.operations[op].steps if s.path == decision.origin[1])
+                    before = selected(step.prior) if step.prior else quote(step.source)
+                # Make the replayed selection supply the actual open argument.
+                before = f"(if {allowed} then {selected(decision.origin)} else {before})"
+            if use.decisions:
                 check(before, use.before)
             # For an unchanged name the actual lookup result flows directly
             # into the open term. A hygiene rename is a separate decision.
