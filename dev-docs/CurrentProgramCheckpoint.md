@@ -2,6 +2,16 @@
 
 18 December 2026
 
+## Composition laws
+
+**DRAFT for initial design review.** The [proposed laws](CompositionLaws.md)
+and [read-only probes](CompositionLawsProbes.md) address the operator's
+request for a broader design before another implementation. The owner
+drafts. Two independent reviewers assess Consistency including Surface,
+and Safety. This dual gate covers the proposed observer contract and
+the preservation boundary. It cannot close runtime findings. Astichi,
+YIDL, Lifecycle and all runtime code remain read-only.
+
 ## Composition observer
 
 **Staged placement accepted** at Astichi `eef76bd8e8633b330486623e7da2617a0a8acf66`
