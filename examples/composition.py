@@ -441,7 +441,7 @@ example : (classBody basic initial).2 "values" = some (.tuple [.int 22, .int 11]
 
     replay("retainedSwap", retained_swap)
 
-    def nested_placement(*, bound):
+    def nested_placement(*, bound, reload_host=False):
         first = astichi.build()
         first.add.Host(astichi.compile("def fn():\n astichi_hole(a)"))
         child = astichi.compile(
@@ -450,7 +450,12 @@ example : (classBody basic initial).2 "values" = some (.tuple [.int 22, .int 11]
         first.add.Child(child.bind_identifier(x="y") if bound else child)
         first.Host.a.add.Child()
         second = astichi.build()
-        second.add.Saved(first.build())
+        saved = first.build()
+        if reload_host:
+            saved = astichi.compile(
+                saved.emit(provenance=False), source_kind="astichi-emitted"
+            )
+        second.add.Saved(saved)
         leaf = "return astichi_pass(x,outer_bind=True)" if bound else "return 42"
         second.add.Leaf(astichi.compile(leaf))
         second.Saved.Host.Child.b.add.Leaf()
@@ -458,6 +463,12 @@ example : (classBody basic initial).2 "values" = some (.tuple [.int 22, .int 11]
 
     replay("nestedPlacement", lambda: nested_placement(bound=False), 42, ".int 42")
     replay("nestedPlacementBound", lambda: nested_placement(bound=True))
+    check(
+        "nestedHostReload",
+        lambda: nested_placement(bound=False, reload_host=True),
+        42,
+        ".int 42",
+    )
 
     class Stale(Trace):
         def bind_identifiers(self, batch):

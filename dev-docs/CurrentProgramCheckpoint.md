@@ -4,7 +4,13 @@
 
 ## Composition observer
 
-**Shared plan and nested placement submitted for dual review.** The [previous decision](CompositionObserver-Decision.md)
+**NO-GO on the shared plan.** [Code and Surface](CompositionObserver-ReviewCode-1.md)
+and [State](CompositionObserver-ReviewState-1.md) both verified the
+original cases. Both found failures in repeated use of a swapping
+fragment and private capture of an inserted read. Their other findings
+and the placement correction are tracked in [plan 2](CompositionObserver-RemPlan-2.md).
+
+The [previous decision](CompositionObserver-Decision.md)
 was NO-GO for Astichi `f7f0661ee5bc675a4b41734c3326ba7c4c7109db`
 and Astichi Lean `7c73073a9ca32f66953e16926f7d88276748e5ab`.
 [Code and Surface](CompositionObserver-ReviewCode.md) and
@@ -22,10 +28,9 @@ directly. Lean checks the request and forwarding equations for each
 reported assembly. Selection and lexical hygiene remain trusted.
 
 The [regression run](../VALIDATION.md#composition-observer) covers
-141 programs and seven refusals on both engines. A changed request
-with unchanged executable syntax fails in Lean. These checks address
-the review witnesses. The [observer gate](CompositionObserver.md) still
-requires a fresh review of the revised pair before closing the findings.
+142 programs and seven refusals on both engines. A changed request
+with unchanged executable syntax fails in Lean. This does not settle
+the open binding findings under the [observer gate](CompositionObserver.md).
 
 ## Function binding review
 

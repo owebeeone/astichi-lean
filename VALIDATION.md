@@ -319,26 +319,27 @@ The example does not prove the upstream group assignment or real helper.
 
 ## Composition observer
 
-**Awaiting independent review.** The [previous NO-GO](dev-docs/CompositionObserver-Decision.md)
-applies to the earlier pair. The working implementation addresses those
-witnesses. These results record regression checks and leave the review
-decision open.
+**NO-GO for general composition.** The independent [Code](dev-docs/CompositionObserver-ReviewCode-1.md)
+and [State](dev-docs/CompositionObserver-ReviewState-1.md) reviews closed
+the previous cases and found new binding failures. See the
+[dispositions](dev-docs/CompositionObserver-RemPlan-2.md). The results
+below cover the named fixtures.
 
-The [live fixture](examples/composition.py) checked 141 programs on both
+The [live fixture](examples/composition.py) checked 142 programs on both
 lower engines across Python 3.12 through 3.15. All eight runs produced
-byte-identical Lean modules and event digests. Lean 4.37.0 accepted 992
+byte-identical Lean modules and event digests. Lean 4.37.0 accepted 995
 checks and Leanchecker replayed the module.
 
 | Checks | Count | Comparison |
 |---|---:|---|
 | Binding evidence | 564 | Selected outputs against requests, predecessor links, forwarding suppliers and surviving inputs |
-| Assembly | 282 | Open application and executable correspondence for each program, quantified over the model's machine |
-| Basic machine | 138 | Independently expected return values |
+| Assembly | 284 | Open application and executable correspondence for each program, quantified over the model's machine |
+| Basic machine | 139 | Independently expected return values |
 | Emission and recompilation | 6 | Bound and recompiled model equations for swaps |
 | Early binding | 1 | Direct pass swap against the first term built at binding time |
 | Class body | 1 | The projected class stores 22 then 11 |
 
-All 141 programs also ran in Python with independent expectations.
+All 142 programs also ran in Python with independent expectations.
 The fixture compares observed and ordinary builds, including sibling
 bindings, multiple owners in both orders, nested and staged insertions,
 private and shared writers, and recompiled input. In the staged case,
@@ -373,8 +374,8 @@ the common result. Both paths share materialization. These runs test
 the public engines, including fallback. They leave correctness of the
 Rust optimization on its own unproved.
 
-The full Astichi suite passed 2,747 tests with 15 skips and one expected
-failure on Python 3.14. The 50 focused observer and cache tests passed on
+The full Astichi suite passed 2,755 tests with 15 skips and one expected
+failure on Python 3.14. The 102 focused observer, staging and cache tests passed on
 each of Python 3.12 through 3.15. The cache control swaps which saved root
 owns an input while keeping the same bound tree and merged name list.
 Both engines formerly reused the other root's result on a cache hit.
@@ -403,7 +404,9 @@ cp "$out/python.lean" "$out/Observer.lean"
   a saved child's address inside an ordinary function and then missed
   the hole. The fixture now fills it with a constant return and, separately,
   a forwarded read. The expected results are 42 and 22, respectively,
-  both before and after emission and recompilation.
+  both before and after emission and recompilation. An additional case
+  reloads the host *before* adding the constant return. The producer
+  suite also varies the addressing API, provenance and cached branch.
 - **Local build mismatch.** The pre-existing native extension produced 16
   failures even on the baseline, including native handoff and performance
   counter tests. Rebuilding in isolation and copying the changed sources
