@@ -2,6 +2,21 @@
 
 18 December 2026
 
+## Insertion identity and fallback selection
+
+**NO-GO** on Astichi `f0bed2a4f02f6c67374658c15e9947f530f49753`
+and Astichi Lean `8f2a465db4fbc1f8c3de6401a949f7feaaf4ac96`.
+The [Code and Surface](FallbackIdentity-ReviewCode.md) and
+[State](FallbackIdentity-ReviewState.md) reviews both reject the
+[specific implementation](FallbackIdentity.md) and general binding
+correctness. The [decision](FallbackIdentity-Decision.md) merges three
+P0 and eight P2 issues plus one P3. [Checked counterexamples](FallbackIdentity-Probes.md)
+show the outer supplier is still available even when both attempts
+refer to the inner one. The single-owner controls pass.
+[Proposed remediation](FallbackIdentity-RemPlan-1.md) awaits direction.
+No corrective patch or re-review has been made. Historical binding
+findings below remain open.
+
 ## Composition laws
 
 **GO for design only** at Astichi Lean
