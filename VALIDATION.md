@@ -411,6 +411,14 @@ keeps the default and the other replaces it. They share an origin but
 have distinct owner paths. The observer also rejects an event stream
 that claims a discarded supplier still applied.
 
+Three further functions nest one bound layer inside itself and replace
+only the inner default, with the assembly saved never, before or after
+the reader is added. Each must return 41 and match the tree built from
+two separately bound layers. The reader's route declines the inner use
+and then applies the enclosing use of the same request. These cases
+returned 7 on the [reviewed pair](dev-docs/FallbackIdentity-Decision.md).
+The other findings in that decision remain open.
+
 Lean recomputes default eligibility and supplier availability from the
 reported replacement sites, owner paths, requests and enclosing defaults.
 The [negative tests](tests/test_observer.py) change the replacement set,

@@ -53,6 +53,42 @@ def nested():
     return wrap.build()
 
 
+def layered(*, cut, reuse=True):
+    """Nest one bound layer inside itself and replace only the inner default."""
+    def layer():
+        return astichi.compile(
+            "with astichi_hole(load) as astichi_fallback:\n"
+            "    temp = astichi_pass(cost)\n"
+            "astichi_hole(inner)"
+        ).bind_identifier(cost="price")
+
+    outer = layer()
+    b = astichi.build()
+    b.add.Top(astichi.compile("def record(cost):\n astichi_hole(top)"))
+    b.add.A(outer)
+    b.add.B(outer if reuse else layer())
+    b.Top.top.add.A()
+    b.A.inner.add.B()
+
+    def read(owner):
+        b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        owner.inner.add.Read()
+
+    if cut != "before":
+        read(b.B)
+    inner = b.B
+    if cut != "none":
+        saved = b.build()
+        b = astichi.build()
+        b.add.Saved(saved)
+        inner = b.Saved.Top.A.B
+        if cut == "before":
+            read(inner)
+    b.add.Change(astichi.compile("pass"))
+    inner.load.add.Change()
+    return b.build()
+
+
 def main():
     definitions = [
         prelude(),
@@ -102,6 +138,32 @@ def inputs : Locals := fun k =>
     definitions.append(pair.definition("nested"))
     digest.update(repr(pair.evidence).encode())
 
+    # One bound layer used at two nested positions has two owners. The inner
+    # default is gone, so the reader must reach the outer use of that request.
+    for name, cut in [("reusedDirect", "none"), ("reusedBefore", "before"), ("reusedAfter", "after")]:
+        with astichi.observe(CompositionObserver(function="record")) as session:
+            piece = layered(cut=cut)
+            model = session.finish(piece)
+        actual = piece.to_executable_ast()
+        assert ast.dump(actual) == ast.dump(layered(cut=cut).to_executable_ast())
+        assert ast.dump(actual) == ast.dump(layered(cut=cut, reuse=False).to_executable_ast())
+        ns = {"price": 41}
+        exec(compile(actual, "<binding>", "exec"), ns)
+        assert ns["record"](7) == 41
+        (read,) = [u for u in model.evidence.uses if u.decisions]
+        declined, applied = read.decisions
+        assert (declined.applied, applied.applied) == (False, True)
+        assert declined.supplier == applied.supplier and declined.key == applied.key == "cost"
+        assert len(applied.owner) < len(declined.owner)
+        assert declined.owner[:len(applied.owner)] == applied.owner
+        assert read.insertion[:len(declined.owner)] == declined.owner
+        digest.update(repr(model.evidence).encode())
+        definitions += [
+            model.definition(name),
+            f"open AstichiLean in\nexample : ({name} basic inputs).1 = "
+            ".error (.returned (.int 41)) := rfl",
+        ]
+
     class Stale(CompositionObserver):
         def compose(self, layout):
             bad = tuple(
@@ -118,7 +180,7 @@ def inputs : Locals := fun k =>
     else:
         raise AssertionError("accepted a discarded source")
     print("\n\n".join(definitions))
-    print(f"10 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
+    print(f"13 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
 
 
 if __name__ == "__main__":
