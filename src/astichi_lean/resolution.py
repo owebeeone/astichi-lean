@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from . import binders, declarations, ir
 from .arguments import lane, validate_keywords
-from .tree import Address, descend, map_children, walk
+from .tree import Address, children, descend, map_children, walk
 
 type Names = dict[str, ir.Node]
 type Directives = tuple[ir.ImportName | ir.ExportName, ...]
@@ -566,10 +566,48 @@ class _Resolver:
         return self.visit(root, _Scope(ambient=True), (), root.origin, ())
 
 
+def _refuse_pass_forwarding(root: ir.Part, issues: list[ir.Issue]) -> None:
+    """A piece's bound pass redirects the same key in everything it holds.
+
+    Astichi forwards a child's explicit read through each owner around it,
+    whether that owner declared the key with an import or a pass. Source
+    alone records no such step, so the model must not be published.
+    """
+    pieces: list[tuple[ir.Part, frozenset[str], tuple[str, ...]]] = [(root, frozenset(), ())]
+    while pieces:
+        piece, around, path = pieces.pop()
+        own: set[str] = set()
+        reads: list[tuple[ir.Part, tuple[str, ...]]] = []
+        held: list[tuple[ir.Part, tuple[str, ...]]] = []
+        nodes = [(child, path) for child in children(piece)]
+        while nodes:
+            node, here = nodes.pop()
+            if isinstance(node, ir.Part) and not node.via_import:
+                # An inserted contribution is a piece of its own.
+                held.append((node, (*here, node.via) if node.via else here))
+                continue
+            if isinstance(node, ir.Part) and isinstance(node.body, ir.BoundName):
+                reads.append((node, here))
+                if node.via and node.via != node.body.name:
+                    own.add(node.via)
+            if isinstance(node, ir.Port):
+                here = (*here, node.hole.name)
+            nodes.extend((child, here) for child in children(node))
+        for node, here in reads:
+            if node.body.name in around:
+                issue = ir.Issue(
+                    piece.origin, 1, 1, "forwarded identifier requires the composition observer", here
+                )
+                if issue not in issues:
+                    issues.append(issue)
+        pieces.extend((part, around | own, here) for part, here in held)
+
+
 def resolve(root: ir.Part, expression: bool) -> Resolution:
     """Compute names and all consumers' inputs from one immutable assembly."""
     primary = _Resolver()
     names = primary.run(root)
+    _refuse_pass_forwarding(root, primary.issues)
     return _finish(
         view(names, scoped=False),
         expression,

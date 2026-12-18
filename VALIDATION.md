@@ -436,8 +436,15 @@ The reviewed pair gave the first one shared path and refused the other
 two. The [consumer](src/astichi_lean/selection.py) now also refuses a
 repeated forwarding step and a second answer from the same owner for
 one use. Supply sites are declarations only, so the generated offer
-tables are shorter than on the reviewed pair. The older findings in the
-[earlier decision](dev-docs/CompositionObserver-Decision-2.md) stay open.
+tables are shorter than on the reviewed pair.
+
+The source-only resolver now refuses a child's bound pass when a piece
+around it redirects that name with a pass of its own. Astichi forwards
+such a read, and source alone records no step for it. Both binding
+orders used to publish a model that read the unforwarded name. The
+[review test](tests/test_review.py) covers both orders and two controls.
+The 121 resource definitions, 1,062 execution comparisons and 32 fault
+rejections of the survey are unchanged.
 
 Lean recomputes default eligibility and supplier availability from the
 reported replacement sites, owner paths, requests and enclosing defaults.

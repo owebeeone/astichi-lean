@@ -337,6 +337,28 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(Unsupported, "shadowed boundary name"):
                 compile_piece(src).bind_identifier(x="renamed", **names).definition()
 
+    def test_pass_supplier_forwarding_is_refused_in_both_orders(self):
+        # Astichi lets the host's bound pass redirect the child's read of x.
+        # Source alone cannot follow that, so it must not publish a model.
+        def assemble(order, host_target="renamed", child_target="x"):
+            host = compile_piece("v = astichi_pass(x)\nastichi_hole(a)", origin="host")
+            child = compile_piece("return astichi_pass(slot)", origin="child")
+            child = child.bind_identifier(slot=child_target)
+            if order == "bind first":
+                return host.bind_identifier(x=host_target).fill("a", child)
+            return host.fill("a", child).bind_identifier(x=host_target)
+
+        for order in ("bind first", "fill first"):
+            whole = assemble(order)
+            self.assertIn("composition observer", " ".join(i.reason for i in whole.issues))
+            with self.assertRaises(Unsupported):
+                whole.definition("forwarded")
+            # A read of another name, or a host pass that keeps its name, forwards nothing.
+            for options in (dict(child_target="other"), dict(host_target="x")):
+                control = assemble(order, **options)
+                self.assertEqual(control.issues, ())
+                self.assertIn("readVar", control.definition("control"))
+
     def test_discarded_fallback_binders(self):
         piece = compile_piece(
             "def fn():\n with astichi_hole(a) as astichi_fallback: p__astichi_arg__=5"
