@@ -324,21 +324,21 @@ applies to the earlier pair. The working implementation addresses those
 witnesses. These results record regression checks and leave the review
 decision open.
 
-The [live fixture](examples/composition.py) checked 137 programs on both
+The [live fixture](examples/composition.py) checked 141 programs on both
 lower engines across Python 3.12 through 3.15. All eight runs produced
-byte-identical Lean modules and event digests. Lean 4.37.0 accepted 976
+byte-identical Lean modules and event digests. Lean 4.37.0 accepted 992
 checks and Leanchecker replayed the module.
 
 | Checks | Count | Comparison |
 |---|---:|---|
-| Binding evidence | 560 | Selected outputs against requests, predecessor links, forwarding suppliers and surviving inputs |
-| Assembly | 274 | Open application and executable correspondence for each program, quantified over the model's machine |
-| Basic machine | 134 | Independently expected return values |
+| Binding evidence | 564 | Selected outputs against requests, predecessor links, forwarding suppliers and surviving inputs |
+| Assembly | 282 | Open application and executable correspondence for each program, quantified over the model's machine |
+| Basic machine | 138 | Independently expected return values |
 | Emission and recompilation | 6 | Bound and recompiled model equations for swaps |
 | Early binding | 1 | Direct pass swap against the first term built at binding time |
 | Class body | 1 | The projected class stores 22 then 11 |
 
-All 137 programs also ran in Python with independent expectations.
+All 141 programs also ran in Python with independent expectations.
 The fixture compares observed and ordinary builds, including sibling
 bindings, multiple owners in both orders, nested and staged insertions,
 private and shared writers, and recompiled input. In the staged case,
@@ -373,7 +373,7 @@ the common result. Both paths share materialization. These runs test
 the public engines, including fallback. They leave correctness of the
 Rust optimization on its own unproved.
 
-The full Astichi suite passed 2,745 tests with 15 skips and one expected
+The full Astichi suite passed 2,747 tests with 15 skips and one expected
 failure on Python 3.14. The 50 focused observer and cache tests passed on
 each of Python 3.12 through 3.15. The cache control swaps which saved root
 owns an input while keeping the same bound tree and merged name list.
@@ -399,12 +399,11 @@ cp "$out/python.lean" "$out/Observer.lean"
 
 ### Separate observations
 
-- **Nested placement in a later build.** A saved child shell under an
-  ordinary function can be addressed but its new contribution can fail
-  to reach the hole. Both engines also reject this on the baseline with
-  no identifier requests. The reproduction and suggested placement work
-  are recorded in the Astichi composition observer requirements. This
-  case cannot currently produce a verified executable.
+- **Nested placement in a later build.** Both engines previously accepted
+  a saved child's address inside an ordinary function and then missed
+  the hole. The fixture now fills it with a constant return and, separately,
+  a forwarded read. The expected results are 42 and 22, respectively,
+  both before and after emission and recompilation.
 - **Local build mismatch.** The pre-existing native extension produced 16
   failures even on the baseline, including native handoff and performance
   counter tests. Rebuilding in isolation and copying the changed sources

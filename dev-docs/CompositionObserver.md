@@ -16,6 +16,22 @@ release or publication changes are part of this gate.
 
 ## Object and decision
 
+### Shared decisions and placement review
+
+The user authorised sharing the binding decisions between both engines
+and Lean, preserving identity through transformations and removing
+independent source interpretation from the observer path. The subsequent
+instruction to fix placement and review again adds staged descendants
+inside ordinary functions. Verify that a later addition reaches its
+addressed hole exactly once. Include constant and forwarded statements,
+repeated builds and sibling holes. The authority and exclusions above
+continue to apply. The historical revisions and their original findings
+are recorded in the [decision](CompositionObserver-Decision.md) and
+[remediation plan](CompositionObserver-RemPlan-1.md). Each new reviewer
+must check the prior findings on its own axis on the revised pair.
+
+### Original baseline
+
 Review the paired diff from Astichi
 `0619491c517075483eef96ad47fd677c7af177a7` and Astichi Lean
 `ba3fc9d970a6c086b3d4da8e9631b0ae0eb008e1`.
