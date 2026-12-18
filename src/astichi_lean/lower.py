@@ -76,6 +76,8 @@ class Lower:
         source: ast.AST,
         slots: dict[ast.Name | ast.arg, str] | None = None,
     ) -> Lower:
+        if slots is not None:
+            return cls(origin, {}, set(), slots)
         # A class import may rename ordinary occurrences across the entire
         # piece, even outside the selected function. The binding snapshot
         # has the actual choices. Do not emit the original spelling here.
@@ -118,8 +120,6 @@ class Lower:
     def local(self, node: ast.Name | ast.arg) -> str | ir.Node:
         if node in self.slots:
             slot = self.slots[node]
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                return ir.Port(ir.ImportedName(slot))
             return ir.Port(ir.Identifier(slot))
         name = node.id if isinstance(node, ast.Name) else node.arg
         if node in self.outside:
@@ -196,11 +196,17 @@ class Lower:
             case ast.Try(
                 body=b,
                 handlers=[
-                    ast.ExceptHandler(type=ast.Name(id="BaseException"), name=x, body=h)
+                    ast.ExceptHandler(
+                        type=ast.Name(id="BaseException") as filter_name, name=x, body=h
+                    )
                 ],
                 orelse=[],
                 finalbody=[],
             ):
+                if filter_name in self.outside or "BaseException" in self.class_inputs:
+                    return self.unknown(
+                        filter_name, "exception filter requires a binding snapshot"
+                    )
                 # ExceptHandler.name is a literal string. Astichi visits the
                 # Name nodes in the handler, but never rewrites this alias.
                 return ir.Handler(

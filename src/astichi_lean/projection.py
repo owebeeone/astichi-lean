@@ -43,5 +43,8 @@ def project(
         )
         node = replace(node, statements=(*site.here, *body))
     return Fragment(
-        replace(fragment.root, body=node, enclosing=site.parents, inherited=site.checks)
+        replace(
+            fragment.root, body=node, enclosing=site.parents, inherited=site.checks
+        ),
+        _planned=fragment._planned,
     )

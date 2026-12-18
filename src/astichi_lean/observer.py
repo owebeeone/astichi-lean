@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .bindings import Assembly, Path, Placement, _Assembly, _node
-from .fragment import Fragment, compile_fragment
+from .evidence import Evidence, Operation, Step, Use
+from .fragment import Fragment, _compile_tree
 from .ir import BoundName, Unsupported
 
 
@@ -24,6 +25,8 @@ class Substitution(Protocol):
     @property
     def predecessor(self) -> Origin | None: ...
     @property
+    def supplier(self) -> int | None: ...
+    @property
     def source_name(self) -> str: ...
     @property
     def emitted_name(self) -> str: ...
@@ -36,6 +39,8 @@ class Batch(Protocol):
     def template(self) -> ast.Module: ...
     @property
     def substitutions(self) -> tuple[Substitution, ...]: ...
+    @property
+    def requests(self) -> tuple[tuple[str, str], ...]: ...
 
 
 class Identity(Protocol):
@@ -99,6 +104,7 @@ class CompositionObserver:
     def __init__(self, *, function: str | None = None):
         self._function = function
         self._batches: list[dict[Path, BoundName]] = []
+        self._operations: list[Operation] = []
         self._layout: _Assembly | None = None
         self._result: Assembly | None = None
         self._sealed = False
@@ -117,7 +123,12 @@ class CompositionObserver:
             and bool(batch.substitutions),
             "binding batch",
         )
+        pairs = getattr(batch, "requests", ())
+        if not pairs or len(dict(pairs)) != len(pairs):
+            raise Unsupported("missing or duplicate binding requests")
+        requests = dict(pairs)
         terms = {}
+        steps = []
         for change in batch.substitutions:
             origin = change.origin
             node = _node(batch.template, origin.path)
@@ -134,10 +145,38 @@ class CompositionObserver:
                 value = self._batches[prior.operation].get(prior.path)
                 if value is None or value.name != change.source_name:
                     raise Unsupported(f"stale predecessor at {origin.path!r}")
+            key = change.source_name.removesuffix("__astichi_arg__")
+            if (
+                requests.get(key) != change.emitted_name
+                or not change.emitted_name.isidentifier()
+            ):
+                raise Unsupported(f"binding changed from request at {origin.path!r}")
+            supplier = change.supplier
+            if supplier is not None:
+                if type(supplier) is not int or not 0 <= supplier < batch.operation:
+                    raise Unsupported("unknown binding supplier")
+                source = self._operations[supplier]
+                if (
+                    any(s.supplier is not None for s in source.steps)
+                    or dict(source.requests).get(key) != change.emitted_name
+                ):
+                    raise Unsupported("binding disagrees with supplier")
+            elif prior is not None:
+                raise Unsupported("missing forwarding supplier")
+            steps.append(
+                Step(
+                    origin.path,
+                    change.source_name,
+                    change.emitted_name,
+                    None if prior is None else (prior.operation, prior.path),
+                    supplier,
+                )
+            )
             # The keys are input occurrences. No replacement can reach
             # another replacement's value, including a simultaneous swap.
             terms[origin.path] = BoundName(change.emitted_name)
         self._batches.append(terms)
+        self._operations.append(Operation(tuple(pairs), tuple(steps)))
         self._sealed = False
 
     def compose(self, composition: Composition) -> None:
@@ -177,11 +216,21 @@ class CompositionObserver:
         assert self._layout is not None
         if tuple(map(_identity, decisions)) != self._inputs:
             raise Unsupported("incomplete, duplicate or stale rename evidence")
+        uses = []
         for (slot, prior), update in zip(
             self._layout.decisions.items(), decisions, strict=True
         ):
             if prior.emitted_name != update.source_name:
                 raise Unsupported(f"rename has stale input at {prior.path!r}")
+            origin = update.origin
+            uses.append(
+                Use(
+                    prior.path,
+                    None if origin is None else (origin.operation, origin.path),
+                    prior.emitted_name,
+                    update.emitted_name,
+                )
+            )
             if prior.emitted_name != update.emitted_name:
                 if update.ordinal is None or update.scope_id is None:
                     raise Unsupported(
@@ -190,16 +239,17 @@ class CompositionObserver:
                 self._layout.decisions[slot] = _Value(
                     prior.path, prior.emitted_name, update.emitted_name
                 )
-        self._result = self._open.bind(self._layout.decisions)
+        self._result = replace(
+            self._open.bind(self._layout.decisions),
+            evidence=Evidence(tuple(self._operations), tuple(uses)),
+        )
         self._sealed = False
 
     def finish(self, executable: ast.Module) -> Assembly:
         self._start(self._result is not None, "completion")
         assert self._result is not None and self._layout is not None
         self._layout.check(executable)
-        reference = compile_fragment(
-            executable, function=self._function, origin="executable"
-        )
+        reference = _compile_tree(executable, "executable", self._function, slots={})
         if not reference.closed:
             raise Unsupported(
                 f"unsupported executable: {reference.issues or reference.holes}"

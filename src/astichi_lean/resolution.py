@@ -435,6 +435,20 @@ class _Resolver:
             return self.visit(child, scope, loc, origin, path)
 
         if isinstance(node, ir.Part):
+            if (
+                node.via_import
+                and isinstance(node.body, ir.BoundName)
+                and node.body.name in scope.incoming
+            ):
+                self.issues.append(
+                    ir.Issue(
+                        origin,
+                        1,
+                        1,
+                        "forwarded identifier requires the composition observer",
+                        path,
+                    )
+                )
             origin = node.origin
             if node.via:
                 path = (*path, node.via)
@@ -556,10 +570,44 @@ def resolve(root: ir.Part, expression: bool) -> Resolution:
     """Compute names and all consumers' inputs from one immutable assembly."""
     primary = _Resolver()
     names = primary.run(root)
-    linked = view(names, scoped=False)
+    return _finish(
+        view(names, scoped=False),
+        expression,
+        root.origin,
+        primary.issues,
+        primary.sites,
+        frozenset(primary.supplied),
+        symbolic=names,
+    )
+
+
+def resolve_planned(root: ir.Part, expression: bool) -> Resolution:
+    """Each input is a distinct producer slot. Never infer a supplier from text."""
+    sites = {}
+    issues = []
+    for node, path in walk(root):
+        if isinstance(node, (ir.OuterName, ir.ImportName, ir.ExportName)):
+            raise ir.Unsupported("unresolved boundary in a producer plan")
+        if isinstance(node, ir.Unknown):
+            issues.append(replace(node.issue, path=path))
+        if isinstance(node, (ir.Block, ir.Loop)):
+            sites[id(node)] = Site()
+    return _finish(root, expression, root.origin, issues, sites, frozenset())
+
+
+def _finish(
+    linked: ir.Part,
+    expression: bool,
+    origin: str,
+    issues: list[ir.Issue],
+    sites: dict[int, Site],
+    supplied: frozenset[Address],
+    *,
+    symbolic: ir.Part | None = None,
+) -> Resolution:
     inputs = []
     seen = {}
-    companion = expression or isinstance(root.body, (ir.Arguments, ir.Parameters))
+    companion = expression or isinstance(linked.body, (ir.Arguments, ir.Parameters))
     for node, _ in walk(linked):
         if isinstance(node, ir.Parameters):
             declarations.validate_signature(node)
@@ -579,17 +627,17 @@ def resolve(root: ir.Part, expression: bool) -> Resolution:
                 raise ValueError(f"ambiguous or recursive hole {h.name!r}")
             seen[h.name] = h
             inputs.append(node)
-    ordinary = dispatch(linked, primary.issues, root.origin)
+    ordinary = dispatch(linked, issues, origin)
     scoped = (
-        dispatch(view(names, scoped=True), primary.issues, root.origin)
-        if companion
+        dispatch(view(symbolic, scoped=True), issues, origin)
+        if companion and symbolic is not None
         else None
     )
     return Resolution(
         ordinary,
         scoped,
         tuple(inputs),
-        tuple(primary.issues),
-        frozenset(primary.supplied),
-        MappingProxyType(primary.sites),
+        tuple(issues),
+        supplied,
+        MappingProxyType(sites),
     )

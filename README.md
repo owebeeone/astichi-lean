@@ -73,14 +73,22 @@ Run `lean -DwarningAsError=true Swap.lean` to check the assembly equations.
 The [parity example](examples/composition.py) also supplies independent
 expected results. A generated file alone is a proof candidate.
 
-[CompositionObserver](src/astichi_lean/observer.py) records bound name
-terms by operation and input path. A forwarded occurrence must agree
-with its predecessor. At composition it fills surviving statement holes
-in placement order and leaves name arguments open. `open_fragment` exposes
-that intermediate model during the observation. Rename decisions must
-match the inputs, including their origin and lexical identity. The final
-comparison checks the replayed tree and translates the executable afresh.
-No final tree supplies a missing binding. Use a fresh observer per build.
+[CompositionObserver](src/astichi_lean/observer.py) consumes the identifier
+requests and selected occurrences from Astichi. Each occurrence has an
+operation number and input path. A forwarded use can name both the
+previous occurrence and the operation that supplied its new spelling.
+At composition the observer fills surviving statement holes in placement
+order and leaves name arguments open. `open_fragment` exposes that
+intermediate model. Each lexical decision must match a live input.
+
+The [Lean evidence](src/astichi_lean/evidence.py) checks the request
+lookups, predecessor and supplier links, and surviving uses for this
+assembly. The final equations compare the applied model with a fresh
+translation of the executable. The observer uses Astichi's selected
+paths and lexical decisions directly. These remain trusted inputs.
+`compile_fragment` on source alone can explore symbolic compositions.
+It cannot certify how Astichi actually bound a cross-piece use.
+Use a fresh observer per build. Missing history stops verification.
 
 See the [coverage and limits](VALIDATION.md#composition-observer) for
 the supported operations and what Lean actually checks.

@@ -109,16 +109,21 @@ def with_body(
             case ir.Local(name):
                 if not _explicit_read(name):
                     reads.append(part.occurrence(name))
-                elif isinstance(name, ir.OuterName) and any(
+                elif isinstance(name, ir.Part) and not part.owner:
+                    # A host pass is a read even without an import declaration.
+                    reads.append(ir.Binding((), name))
+                elif isinstance(name, (ir.Port, ir.OuterName)) and any(
                     isinstance(d, ir.ImportName)
                     and not d.shell
                     and not isinstance(d.name, ir.OuterName)
-                    and d.source == name.name
+                    and d.source
+                    == (name.hole.name if isinstance(name, ir.Port) else name.name)
                     for d in scope.site.here
                 ):
                     # A pass to this function's explicit import protects
                     # the destination even without an ordinary host read.
-                    reads.append(ir.Binding((), scope.visible[name.name]))
+                    key = name.hole.name if isinstance(name, ir.Port) else name.name
+                    reads.append(ir.Binding((), scope.visible[key]))
                 return
             case ir.Delete(name) | ir.Loop(name):
                 writes.append(part.occurrence(name))

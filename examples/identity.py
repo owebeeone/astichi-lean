@@ -358,15 +358,17 @@ example : (importDirectNamed1 basic scopeEnv).1 = .error (.returned (.int 5)) :=
     conditional = (
         "if False:\n    class C:\n        astichi_import(x)\n        astichi_hole(a)"
     )
-    for expr, expected in (("x", NameError), ("other", 22)):
+    # The real function now reserves the imported name at its return,
+    # even when the earlier class branch is unreachable.
+    for expr in ("x", "other"):
         collision(
             "classLocal" + expr,
             conditional + "\nreturn renamed",
             relay + "z=astichi_hole(b)",
-            expected,
+            22,
             expr,
             inline=True,
-            valid=expected == 22,
+            valid=expr == "other",
             class_import=True,
         )
 

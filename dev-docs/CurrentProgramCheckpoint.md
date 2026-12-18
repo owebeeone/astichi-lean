@@ -4,29 +4,28 @@
 
 ## Composition observer
 
-**NO-GO** at Astichi `f7f0661ee5bc675a4b41734c3326ba7c4c7109db`
+**Working changes await independent review.** The [previous decision](CompositionObserver-Decision.md)
+was NO-GO for Astichi `f7f0661ee5bc675a4b41734c3326ba7c4c7109db`
 and Astichi Lean `7c73073a9ca32f66953e16926f7d88276748e5ab`.
 [Code and Surface](CompositionObserver-ReviewCode.md) and
-[State](CompositionObserver-ReviewState.md) independently found two
-architectural problems. Parent bindings can collapse into one map entry,
-and the producer can infer or lose occurrence links. Both reviewers
-closed the exact earlier examples. New cases failed in the first review
-of this object, including incorrect runtime results accepted by Lean.
-The [decision and reproductions](CompositionObserver-Decision.md)
-explain why. Eight P0 and four P2 dispositions are open after combining
-duplicates. One P3 diagnostic remains. The [proposed correction](CompositionObserver-RemPlan-1.md)
-has not been applied. No remediation rounds have run on the observer.
+[State](CompositionObserver-ReviewState.md) found eight P0 and four P2
+issues after combining duplicates, plus a P3 diagnostic. The
+[remediation plan](CompositionObserver-RemPlan-1.md) records the original
+dispositions. The user subsequently authorised the architectural changes.
 
-The user paused the correction cycle to investigate reporting operations
-as Astichi performs them. The [isolated trial](CompositionObserverTrial.md)
-found that a late observer agrees with a wrong double substitution.
-An immediate observation gave Lean a concrete counterexample. The
-[implemented consumer](../src/astichi_lean/observer.py) now starts at
-identifier binding and follows the surviving block layout and hygiene
-decisions. The [results](../VALIDATION.md#composition-observer) cover
-27 programs and seven refusal cases on Python and native lower engines.
-The [observer gate](CompositionObserver.md) covers both commits, the
-public API and the previous counterexamples.
+The [trial](CompositionObserverTrial.md) showed why starting with a
+finished tree can miss a double substitution. Astichi now selects
+occurrences before applying a batch, retains immediate suppliers through
+staged assembly and preserves links through supported transformations.
+The [consumer](../src/astichi_lean/observer.py) takes those decisions
+directly. Lean checks the request and forwarding equations for each
+reported assembly. Selection and lexical hygiene remain trusted.
+
+The [regression run](../VALIDATION.md#composition-observer) covers
+137 programs and seven refusals on both engines. A changed request
+with unchanged executable syntax fails in Lean. These checks address
+the review witnesses. The [observer gate](CompositionObserver.md) still
+requires a fresh review of the revised pair before closing the findings.
 
 ## Function binding review
 

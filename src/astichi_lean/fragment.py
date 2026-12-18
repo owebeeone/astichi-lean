@@ -8,7 +8,7 @@ import json
 import keyword
 
 from . import declarations, ir
-from .resolution import Resolution, resolve
+from .resolution import Resolution, resolve, resolve_planned
 from .tree import Address, descend, walk as walk
 from .lower import Lower
 
@@ -44,10 +44,12 @@ def transform(
 class Fragment:
     root: ir.Part
     expression: bool = False
+    _planned: bool = field(default=False, repr=False, kw_only=True)
     resolution: Resolution = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "resolution", resolve(self.root, self.expression))
+        resolver = resolve_planned if self._planned else resolve
+        object.__setattr__(self, "resolution", resolver(self.root, self.expression))
 
     @property
     def arguments(self) -> bool:
@@ -82,7 +84,7 @@ class Fragment:
         if not isinstance(root, ir.Part):
             raise TypeError("invalid root")
         # Keep authored spellings for both the ordinary and scoped terms.
-        return Fragment(root, self.expression)
+        return replace(self, root=root)
 
     def fill(self, name: str, child: Fragment | Source, *, order: int = 0) -> Fragment:
         port = self._port(name)
@@ -102,6 +104,8 @@ class Fragment:
                 raise ValueError("expected an expression") from e
         if not isinstance(child, Fragment):
             child = compile_fragment(child, origin=name)
+        if self._planned != child._planned:
+            raise ir.Unsupported("cannot mix producer slots and source-only fragments")
         payload = child.root.body
         if (
             isinstance(port.hole, ir.ElementHole)
@@ -236,4 +240,5 @@ def _compile_tree(
     return Fragment(
         ir.Part(origin, ast.dump(source, include_attributes=True), body),
         isinstance(source, ast.Expression),
+        _planned=slots is not None,
     )

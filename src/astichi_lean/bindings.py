@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Protocol
 
-from .fragment import Fragment, compile_fragment, _compile_tree
+from .evidence import Evidence, Path
+from .fragment import Fragment, _compile_tree
 from .ir import Identifier, Unsupported
-
-type Path = tuple[str | int, ...]
 
 
 class Decision(Protocol):
@@ -59,6 +58,7 @@ class Assembly:
     children: tuple[tuple[str, Assembly], ...]
     fragment: Fragment
     reference: Fragment
+    evidence: Evidence | None = None
 
     def definition(self, name: str = "program") -> str:
         """Emit open applications, the bound model and two Lean equality checks."""
@@ -69,9 +69,14 @@ class Assembly:
             self.reference.definition(name + "Actual"),
         ]
 
+        slots = self.evidence.emit(name, definitions) if self.evidence else None
+
         def application(part: Assembly, label: str) -> str:
             definitions.append(part.template.definition(label))
-            args = {key: quote(d.emitted_name) for key, d in part.bindings}
+            args = {
+                key: slots[d.path] if slots is not None else quote(d.emitted_name)
+                for key, d in part.bindings
+            }
             for i, (key, child) in enumerate(part.children):
                 args[key] = "(" + application(child, label + "Part" + str(i)) + ")"
             return " ".join([label, "m", *(args[h.name] for h in part.template.holes)])
@@ -151,9 +156,7 @@ class _Open:
             raise Unsupported(f"unaccounted inputs at {self.origin}: {fragment.holes}")
         for node, key in self.relative:
             _rename(node, names[key].emitted_name)
-        reference = compile_fragment(
-            self.flat, function=self.function, origin=self.origin
-        )
+        reference = _compile_tree(self.flat, self.origin, self.function, slots={})
         if not reference.closed:
             raise Unsupported(
                 f"unsupported executable at {self.origin}: {reference.issues or reference.holes}"
