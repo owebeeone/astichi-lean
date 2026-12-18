@@ -77,6 +77,51 @@ def importing(placement, *, replaced, reader):
     return b.build()
 
 
+def expanded():
+    """One edge fills the same target in both arms of a conditional."""
+    b = astichi.build()
+    b.add.Host(astichi.compile(
+        "def record(cost):\n    if cost:\n        astichi_hole(a)\n    else:\n        astichi_hole(a)"
+    ))
+    b.add.Layer(astichi.compile(
+        "with astichi_hole(load) as astichi_fallback:\n"
+        "    temp = astichi_pass(cost)\n"
+        "astichi_hole(inner)"
+    ).bind_identifier(cost="price"))
+    b.Host.a.add.Layer()
+    b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+    b.Layer.inner.add.Read()
+    return b.build()
+
+
+def wrapped():
+    """Save a sole root twice, then replace its default through both wrappers."""
+    b = astichi.build()
+    b.add.Host(host())
+    b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+    b.Host.read.add.Read()
+    for name in ("Mid", "Final"):
+        saved = b.build()
+        b = astichi.build()
+        getattr(b.add, name)(saved)
+    b.add.Replace(astichi.compile("temp = 0"))
+    b.Final.load.add.Replace()
+    return b.build()
+
+
+def recompiled():
+    """Emit an assembly whose default is replaced, then build it again from text."""
+    b = astichi.build()
+    b.add.Host(astichi.compile(
+        "def record(cost):\n    with astichi_hole(load) as astichi_fallback:\n        return 0"
+    ))
+    b.add.Replace(astichi.compile("return price"))
+    b.Host.load.add.Replace()
+    again = astichi.build()
+    again.add.Other(astichi.compile(b.build().emit(), source_kind="astichi-emitted"))
+    return again.build()
+
+
 def layered(*, cut, reuse=True):
     """Nest one bound layer inside itself and replace only the inner default."""
     def layer():
@@ -213,6 +258,37 @@ def inputs : Locals := fun k =>
             ".error (.returned (.int 41)) := rfl",
         ]
 
+    # Placement: each realized expansion, each collapsed root and each insert
+    # shell that arrives in recompiled source is a physical use of its own.
+    for name, expected, assemble in [
+        ("expandedTwice", 41, expanded), ("doubleWrapped", 7, wrapped),
+        ("recompiledReplacement", 41, recompiled),
+    ]:
+        with astichi.observe(CompositionObserver(function="record")) as session:
+            piece = assemble()
+            model = session.finish(piece)
+        actual = piece.to_executable_ast()
+        assert ast.dump(actual) == ast.dump(assemble().to_executable_ast())
+        ns = {"price": 41}
+        exec(compile(actual, "<binding>", "exec"), ns)
+        assert ns["record"](7) == expected
+        gates = model.evidence.selection.gates
+        if assemble is expanded:
+            first, second = gates
+            assert first.selected and second.selected and first.insertion != second.insertion
+            owners = [d.owner for u in model.evidence.uses for d in u.decisions]
+            assert owners == [first.insertion, second.insertion]
+        else:
+            (gate,) = gates
+            (replacement,) = gate.replacements
+            assert not gate.selected and replacement[:-1] == gate.insertion
+        digest.update(repr(model.evidence).encode())
+        definitions += [
+            model.definition(name),
+            f"open AstichiLean in\nexample : ({name} basic inputs).1 = "
+            f".error (.returned (.int {expected})) := rfl",
+        ]
+
     class Stale(CompositionObserver):
         def compose(self, layout):
             bad = tuple(
@@ -229,7 +305,7 @@ def inputs : Locals := fun k =>
     else:
         raise AssertionError("accepted a discarded source")
     print("\n\n".join(definitions))
-    print(f"17 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
+    print(f"20 programs, 1 refusal, trace {digest.hexdigest()}", file=sys.stderr)
 
 
 if __name__ == "__main__":

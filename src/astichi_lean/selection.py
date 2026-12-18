@@ -135,6 +135,8 @@ def check_selection(
         result = []
         actual = (entry.origin.operation, entry.origin.path) if entry.origin else None
         current = actual
+        attempted = set()
+        answered = set()
         for event in reversed(history):
             identity = (event.origin.operation, event.origin.path)
             change = steps.get(identity)
@@ -142,6 +144,13 @@ def check_selection(
                 raise Unsupported("forwarding lacks a supplier identity")
             placement(reader, event.owner)
             key = change.source.removesuffix("__astichi_arg__")
+            # A declined step leaves its predecessor in place, so a replay
+            # would otherwise pass. One owner answers a request once per use.
+            application = (event.owner, change.supplier, key)
+            if identity in attempted or application in answered:
+                raise Unsupported("duplicate forwarding decision")
+            attempted.add(identity)
+            answered.add(application)
             sites = [o for o in offers if (o.owner, o.origin[0], o.key)
                      == (event.owner, change.supplier, key)]
             if not sites:

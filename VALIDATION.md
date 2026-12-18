@@ -426,7 +426,18 @@ default replaced, the host's own `return cost` still returns 7. On the
 reviewed pair the first case kept forwarding after replacement and the
 other two renamed the host's read. The basic machine has no model of
 function or class creation, so the selected nested cases have no value
-check here. The remaining findings in that decision stay open.
+check here.
+
+Three placement cases complete the twenty programs. One edge fills the
+same target in both arms of a conditional and yields two owners. A sole
+root saved twice has its default replaced through both wrappers. An
+assembly with a replaced default is emitted, recompiled and built again.
+The reviewed pair gave the first one shared path and refused the other
+two. The [consumer](src/astichi_lean/selection.py) now also refuses a
+repeated forwarding step and a second answer from the same owner for
+one use. Supply sites are declarations only, so the generated offer
+tables are shorter than on the reviewed pair. The older findings in the
+[earlier decision](dev-docs/CompositionObserver-Decision-2.md) stay open.
 
 Lean recomputes default eligibility and supplier availability from the
 reported replacement sites, owner paths, requests and enclosing defaults.

@@ -211,9 +211,11 @@ class BranchEvidenceTests(unittest.TestCase):
         supply = Record(origin=Record(operation=0, path=path), owner=(2,),
                         insertion=(2,), guards=(path,))
         attempted = Record(origin=Record(operation=1, path=path), owner=(2,), applied=False)
+        again = Record(origin=Record(operation=2, path=path), owner=(2,), applied=False)
         use = Record(name="cost", path=path, insertion=(2, 0), forwarding=(attempted,), origin=None)
         layout = Record(insertions=events, fallbacks=(gate,), supplies=(supply,), inputs=(use,))
-        check_selection(layout, evidence.operations)
+        operations = (*evidence.operations, evidence.operations[1])
+        check_selection(layout, operations)
         for target, attribute, value in [
             (layout, "supplies", ()),
             (gate, "selected", True),
@@ -223,6 +225,10 @@ class BranchEvidenceTests(unittest.TestCase):
             (attempted, "owner", (1,)),
             (supply, "guards", ()),
             (use, "name", "price"),
+            # Replaying a declined step leaves the predecessor unchanged.
+            (use, "forwarding", (attempted, attempted)),
+            # A second operation cannot make one owner answer twice.
+            (use, "forwarding", (attempted, again)),
         ]:
             with patch.object(target, attribute, value), self.assertRaises(Unsupported):
-                check_selection(layout, evidence.operations)
+                check_selection(layout, operations)
