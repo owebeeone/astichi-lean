@@ -319,7 +319,8 @@ The example does not prove the upstream group assignment or real helper.
 
 ## Composition observer
 
-**NO-GO for general composition.** The independent [Code](dev-docs/CompositionObserver-ReviewCode-1.md)
+**[GO for staged placement](dev-docs/CompositionObserver-Decision-2.md).
+NO-GO for general composition.** The independent [Code](dev-docs/CompositionObserver-ReviewCode-1.md)
 and [State](dev-docs/CompositionObserver-ReviewState-1.md) reviews closed
 the previous cases and found new binding failures. See the
 [dispositions](dev-docs/CompositionObserver-RemPlan-2.md). The results

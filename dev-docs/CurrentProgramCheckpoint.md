@@ -4,6 +4,13 @@
 
 ## Composition observer
 
+**Staged placement accepted** at Astichi `eef76bd8e8633b330486623e7da2617a0a8acf66`
+and Astichi Lean `eeae6890c0c0e69889c63b6dc308fbb5b3de81e6` after
+[Code](CompositionObserver-ReviewCode-2.md) and [State](CompositionObserver-ReviewState-2.md)
+both reported GO for placement. [Decision 2](CompositionObserver-Decision-2.md)
+records the reviewed pairs, native reload and cache correction, five
+remaining P0 cases and two P2 reports on lost binding evidence.
+
 **NO-GO on the shared plan.** [Code and Surface](CompositionObserver-ReviewCode-1.md)
 and [State](CompositionObserver-ReviewState-1.md) both verified the
 original cases. Both found failures in repeated use of a swapping
