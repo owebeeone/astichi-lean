@@ -1,6 +1,6 @@
 # Laws for Astichi composition and its Lean observer
 
-**DRAFT for initial design review · 18 December 2026**
+**DRAFT · design review revision 1 · 18 December 2026**
 
 A binding must survive an edit that preserves the author's wiring.
 The decisive test is whether a later legal insertion can tell two
@@ -31,7 +31,9 @@ requirements 1–7 govern the examples. See also Astichi
 `dev-docs/AstichiSingleSourceSummary.md` and its `docs/reference` pages
 cited below. This proposal supersedes no clause. It distinguishes the
 existing interface from a proposed stronger check of individual builds.
-The [placement decision](CompositionObserver-Decision-2.md) still holds.
+The [first review and revision plan](CompositionLaws-RemPlan-1.md)
+records two decisions clarified here. The
+[placement decision](CompositionObserver-Decision-2.md) still holds.
 All outstanding implementation defects remain open.
 
 ## 1. Specify the result before lowering
@@ -90,7 +92,7 @@ Retain their dispositions in a run's evidence. One eager bind reused
 twice can have a different event count from two fresh binds.
 
 Staging equivalence requires the same selected graph, still addressable
-holes, projection and effective order. Move a cut only across actions
+holes, projection and effective order as specified by the author. Move a cut only across actions
 that keep those conditions. A stage is an open `build()`, with no
 implicit fallback choice, publication or flattening of remaining
 owner maps. Recompilation has a separate rule in section 4. Reordering equal
@@ -108,12 +110,16 @@ A later build may target its descendants. For a variadic target sort by
 `(order, edge registration ordinal)`, ascending, as in `builder-api.md`.
 Changing registration order across unequal priorities cannot affect
 execution. Equal priority statements appending 1 and 2 must reverse
-their trace when their registration order reverses.
+their trace when their registration order reverses. Determine ordinals
+from the author’s edge registrations before any lowering. At the same
+surviving hole, earlier saved contributions precede new ones on a tie.
+A cut cannot reset that order. Test an immediate and a saved addition
+of `return 1` then `return 2`. Both must return 1.
 
 **L2. Account for all alternatives.** Compute reachability from the
 root. Retain the distinct states of an open site, a selected empty
 contribution, a selected nonempty contribution and a selected default.
-At materialization, no targeting insert selects the default of a
+At materialization, the absence of targeting inserts selects the default of a
 defaulted block. A targeting insert replaces that default even if its
 legal contribution is empty. An inactive fallback creates no demand.
 A selected fallback with a missing input fails. A discarded branch
@@ -138,18 +144,48 @@ ambiguous `y` on that same piece raises `ValueError`.
 
 **L4. Forward through owners.** At the child boundary start with its
 explicit target or the requested immediate outer key. Walk the enclosing
-Astichi owners from inner to outer. At each boundary consult the
-declared supplier for that key in the pre-rewrite interface. Apply the
-owner's simultaneous map once. Follow the resulting exposed port to
-the next owner. An explicit local declaration terminates lookup.
-A transparent wrapper introduces no supplier. Never search sideways,
-skip a missing required immediate supplier, or consume an unrelated
-same-spelled declaration. Finish at a declared local or an external input.
-An unresolved mandatory demand cannot be executed. Keep a child's prior
-derivation when its exposed port is redirected at a parent edge.
-Import and pass with `outer_bind=True` use the same rule even inside a
-Python function. A parent's explicit pass input can supply a redirect.
-See `marker-overview.md` and `scoping-hygiene.md`.
+Astichi owners from inner to outer.
+
+Use the following priority at each immediate owner. This is a proposed
+rule for the reference language, preserving explicit composition choices
+when a key can also name a parameter or export.
+
+1. Select the unique effective explicit wiring for the incoming key at
+   this insertion, including a parent pass binding. An authorized edge
+   redirect of a prior result is a separate derivation. Validate the
+   link to the prior result first. Never choose among conflicting
+   requests by their registration order.
+2. Only when the key has **no** such wiring can an eligible same-key
+   parameter, local or export supply it implicitly. Resolve by the
+   original declaration and lexical scope. Preserve ordinary local
+   reads separately. With wiring, follow the declared target of that
+   wiring. An ordinary local named by the original key cannot intercept
+   it. A suffix parameter carries its declaration to the new name.
+   Do not look up a rewritten target again in the same batch.
+3. Terminate at the chosen local declaration or continue from the
+   exposed result to the next owner. A transparent wrapper introduces
+   no supplier. Never search sideways, skip a missing required immediate
+   supplier, or consume an unrelated same-spelled declaration. End at a
+   declared local or an external input. An unresolved mandatory demand
+   cannot execute. If the winning tier lacks a unique derivation,
+   withhold verification. Distinct origins that happen to have the
+   same final spelling or value cannot resolve a tie.
+
+Keep a child's prior derivation when its exposed port is redirected at
+a parent edge. Import and pass with `outer_bind=True` use the same rule
+even inside a Python function. See `marker-overview.md` and
+`scoping-hygiene.md`.
+
+**Precedence test.** Compare `fn(x)` called with 7 and a separate
+`fn()` declaring `astichi_export(x)` and assigning `x = 5`. In each
+function put `v = astichi_pass(x)` before hole `a` and bind `x → y`,
+with global `y = 22`. Try an outer pass of `x`, an outer import of `x`
+followed by a bare return of `x`, and a child pass independently bound
+`slot → x`. All three must read 22 in both hosts. Remove the pass
+and its binding from the host and the answers become 7 and 5
+respectively. A plain host read of the local remains local, as in the
+`(5, 22)` control. Change the local value to 22 and substitute that
+losing route in the evidence. The reference check must still fail.
 
 For a chain of total maps `M₁ … Mₙ` listed outside in, a read of `k`
 must have the route `[n, …, 1]` and final key `M₁(… Mₙ(k))`.
@@ -280,32 +316,63 @@ extractor correct for arbitrary Python.
 | Emit and recompile | New observation of the parsed input. Retain all expressible completion and open-demand distinctions. Respect `bound=True` even without a session. No claim of recovering the prior event log. |
 | Cache | Key all semantic inputs including actual deferred syntax, effective edge order, ownership, bindings and projection where relevant. Reuse evidence only from a validated current run. An executable alone cannot satisfy an observation. Recompute from original inputs or refuse. |
 
-**A decision required before extending resumable source.**
-[Probe B](CompositionLawsProbes.md) gives an information loss argument.
-On current text, a completed swap and identity can be indistinguishable.
-Repeating a known identical request in memory is safe. Guessing the
-original request from `bound=True` is unsafe. Reject a same-piece
-redirect of a name shared by a completed and an unresolved marker.
-An independent still-open demand must remain fillable.
+### Two claims at a source boundary
 
-For an edit requiring a lost historical domain or map, the conservative
-policy proposed here is to refuse continuation of that old mapping,
-with a diagnostic at the affected owner. A new compilation can still
-use explicit, unambiguous ports in its own source. Preserve behavior
-for finalizing closed code, unrelated inserts such as `return 42` and
-the existing completed and open round trips. Do not claim preservation
-of an erased history. In particular, the two ambiguous reloads in
-probe B must either be distinguished from sufficient retained semantics
-or both refuse the dependent fill. Returning `x` from both cannot pass
-a preservation test.
+Choose the claim from the caller's inputs **before** attempting a
+check. Its identity belongs in the result and in any evidence cache.
+These are meanings for the design, with no new runtime switch.
+
+* **Fresh source** is what compiling text means today, including
+  `source_kind="astichi-emitted"`. Treat the parsed body as the new
+  starting declaration. Permit operations on its actual visible ports,
+  including independent open demands. Preserve explicit `bound=True`
+  and reject a same-piece redirect shared by a completed marker and
+  an open marker of that key. No earlier mapping is asserted. Authored
+  source and identical reloaded source have the same fresh meaning.
+  A successful new observation says nothing about earlier wiring.
+* **Preservation** compares an edit of the prior assembly with the
+  corresponding edit after the boundary. Require the original
+  pre-edit facts or equivalent complete, validated evidence for the
+  claimed relation. With only legacy text, refuse **all** claims that
+  an earlier owner's bindings, completion or choices survived, even
+  when no marker is visible. No heuristic can identify only the lossy
+  owners. Do not silently retry as fresh. With the original available,
+  compare the two derivations on the stated observations. A wrong
+  result refutes preservation. Missing facts prevent certification.
+  A test of a particular final value or placement, such as a constant
+  fill, can still compare executions without certifying prior history.
+
+Consequently the round-trip controls for a completed program and its
+open visible demands still run. Compare their stated outcomes with
+independent expectations. Never infer general equivalence under later
+edits from those controls. Provenance on or off must make no difference
+to binding semantics. An edited body starts fresh subject to normal
+provenance validation. Removing the tail cannot upgrade a claim.
+
+### Counterexamples the boundary must distinguish
+
+Use each pair with both provenance settings, also compiling its body
+as freshly authored input. With only text, both members of each pair
+must be refused for historical preservation. Keep the in-memory originals
+to test the difference explicitly.
+
+| Histories before emission | Direct edit on originals | Fresh edit on identical bodies |
+|---|---|---|
+| [Probe B](CompositionLawsProbes.md), swapped imports versus identity | A later outer pass of `x` returns `y` versus `x` | Both read `x`. This fails preservation for the swap. |
+| `fn(x,y)` versus `fn(y__astichi_arg__,x__astichi_arg__)` bound with the swap, both with hole `a` | Insert an outer pass of `x` and call with 11, 22. Expect 11 versus 22. | Both now have `fn(x,y)` and read 11. An unrelated `return 42` works in all four builds. |
+| In `fn()` declare `astichi_import(y)`. Return `x__astichi_arg__, y, astichi_pass(u)` with `x → y, u → v` versus `y, y, astichi_pass(u)` with just `u → v`. | Apply `y → z` with `z = 33, v = 44`. The first rejects ambiguous rebinding and the second gives `(33, 33, 44)`. | Both now have a genuinely open import of `y` and yield the tuple. No visible marker retains the first suffix's completion. |
+
+In contrast, State P0-3 below has a **visible** completed marker next to
+the open pass. Its ambiguous edit must fail even under fresh semantics.
 
 If the requirement is to resume **every** such edit after emission,
 one candidate is to preserve original input keys, simultaneous
 correspondence, owner boundaries and completion on the relevant ports
 in the reparsed body. No session IDs or reliance on the optional
 provenance tail. An older reader must reject an unsupported representation
-before interpreting it, and a newer reader must detect missing information
-in legacy inputs. Exercise provenance on and off, edited source, old and
+before interpreting it. A newer reader must require positive evidence
+of that representation to resume prior wiring. Exercise provenance on
+and off, edited source, old and
 new readers, and malformed or stripped data. A versioned representation
 and migration would need their own compatibility decision. This draft
 neither changes `materialize-and-emit.md` nor makes a new format a
@@ -315,8 +382,8 @@ prerequisite for in-memory correctness.
 
 First extend the existing [parity fixture](../examples/composition.py)
 with named witnesses. Then generate families from the reference facts.
-These are proposed future gates. The [two baseline probes](CompositionLawsProbes.md)
-are the only new experimental results in this draft.
+These are proposed future gates. See the [two baseline probes](CompositionLawsProbes.md)
+and the [review examples](CompositionLaws-RemPlan-1.md) for actual observations.
 
 1. Enumerate chains of one to four owners, all words over identity
    and exchange, then noncommuting pairs on three names. Cross fresh
@@ -373,7 +440,8 @@ Use distinct globals `x = 11`, `y = renamed = 22` and `z = 33`.
 | Prior finding | Decisive check |
 |---|---|
 | Both P0-1 | Two swaps give 11 and two ordered supplier applications. A single retained swap gives 22 and one, including when addressed through multiple wrappers. Compare fresh, reused and staged owners. Apply section 4 on reload. |
-| Both P0-2 | Insert a private `renamed = 5` and a bound read in either sibling order. Pass and import see 22 without unbound errors. An explicitly shared writer before the read gives 5. Preserve supported reloads. |
+| State P0-2 | Direct siblings with a private `renamed = 5` and a reader explicitly bound to `renamed`. Test both orders and pass and import. The read sees 22. An explicitly shared writer before the read gives 5. |
+| Code P0-2 | In `nestedPlacementBound` save the child importing `x` bound to `y`. At `Saved.Host.Child.b` insert the outer pass or import reader and a private `y = 5` in either order. Expect 22. A writer named `renamed` alone misses this collision. Reload the completed builds for both sibling controls. Use section 4 for an intermediate reload. |
 | Code P0-3 | A function in a child with an outer import of `x` must read the host's supplied `y` just like an outer pass. Both give 22. |
 | State P0-3 | Bind `x → y` on the pair of passes of `x, y`. Redirecting ambiguous `y → z` on the same piece must raise `ValueError` directly and after reload. Never return `(33, 33)`. |
 | State P0-4 | Host `v = astichi_pass(x)` bound to `renamed`, child pass of `slot` bound to `x`. Observed result 22. Source-only composition must withhold unsupported verification in both orders. |

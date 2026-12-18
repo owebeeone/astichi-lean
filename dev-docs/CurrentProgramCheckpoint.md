@@ -4,13 +4,19 @@
 
 ## Composition laws
 
-**DRAFT for initial design review.** The [proposed laws](CompositionLaws.md)
+**DRAFT for design recheck.** The [proposed laws](CompositionLaws.md)
 and [read-only probes](CompositionLawsProbes.md) address the operator's
 request for a broader design before another implementation. The owner
 drafts. Two independent reviewers assess Consistency including Surface,
 and Safety. This dual gate covers the proposed observer contract and
 the preservation boundary. It cannot close runtime findings. Astichi,
 YIDL, Lifecycle and all runtime code remain read-only.
+
+Initial **NO-GO** on Astichi Lean `38d71fa799791c7e0b61155e0036fde1f173e830`
+against Astichi `eef76bd8e8633b330486623e7da2617a0a8acf66`. The
+[first plan](CompositionLaws-RemPlan-1.md) merges the independent
+reviews, records two separate runtime observations and sets the checks
+for the revised supplier and legacy-source rules.
 
 ## Composition observer
 
